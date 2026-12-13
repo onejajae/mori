@@ -12,12 +12,11 @@ enum PopupLayout {
     }
 }
 
-// Blur the window's own glass uniformly so reflected menu bar glyphs disappear
-// while the desktop tint and the system window rim remain visible.
-private struct PopupBackdrop: NSViewRepresentable {
+// Track the screen independently of the material used behind the dashboard.
+private struct PopupScreenObserver: NSViewRepresentable {
     let update: (CGRect) -> Void
 
-    final class Observer: NSVisualEffectView {
+    final class Observer: NSView {
         var update: ((CGRect) -> Void)?
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
@@ -38,14 +37,19 @@ private struct PopupBackdrop: NSViewRepresentable {
         }
     }
 
-    func makeNSView(context: Context) -> Observer {
-        let view = Observer()
+    func makeNSView(context: Context) -> Observer { Observer() }
+    func updateNSView(_ view: Observer, context: Context) { view.update = update }
+}
+
+private struct LegacyPopupBackdrop: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let view = NSVisualEffectView()
         view.blendingMode = .withinWindow
         view.material = .hudWindow
         view.state = .active
         return view
     }
-    func updateNSView(_ view: Observer, context: Context) { view.update = update }
+    func updateNSView(_ view: NSVisualEffectView, context: Context) {}
 }
 
 struct PopupContent: View {
@@ -54,18 +58,28 @@ struct PopupContent: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @State private var visibleFrame = CGRect.infinite
 
-    var body: some View {
+    @ViewBuilder private var dashboard: some View {
         let height = PopupLayout.height(manual: model.fan.active > 0)
-        Dashboard(model: model, availableHeight: PopupLayout.fittedHeight(height, in: visibleFrame))
-            .background {
-                PopupBackdrop { visibleFrame = $0 }
+        let content = Dashboard(model: model, availableHeight: PopupLayout.fittedHeight(height, in: visibleFrame))
+        if #available(macOS 26, *) {
+            content.glassEffect(.regular, in: ContainerRelativeShape())
+        } else {
+            content.background {
+                LegacyPopupBackdrop()
                     .overlay {
                         if !reduceTransparency {
-                            // Compensate for the HUD material's dark and light tints.
                             scheme == .dark ? Color.white.opacity(0.055) : Color.black.opacity(0.10)
                         }
                     }
                     .allowsHitTesting(false)
+            }
+        }
+    }
+
+    var body: some View {
+        dashboard
+            .background {
+                PopupScreenObserver { visibleFrame = $0 }.allowsHitTesting(false)
             }
             .onAppear { model.showPopup() }
             .onDisappear { model.hidePopup() }
