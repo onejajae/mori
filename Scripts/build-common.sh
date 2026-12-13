@@ -1,6 +1,6 @@
 # Sourced by the app, checks and benchmark builds from the project root.
 export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
-export MACOSX_DEPLOYMENT_TARGET=14.0
+export MACOSX_DEPLOYMENT_TARGET=14.4
 
 swiftflags=(-target "arm64-apple-macos$MACOSX_DEPLOYMENT_TARGET" -O -whole-module-optimization -swift-version 6)
 hardware_sources=(Vendor/Stats/smc.swift Sources/Hardware/*.swift)

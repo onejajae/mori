@@ -1,128 +1,109 @@
-import AppKit
+import SwiftUI
 import ServiceManagement
 
-// Rebuild on each secondary click so checks and permission state reflect external changes.
-@MainActor enum SettingsMenu {
-    static func make(for model: Monitor) -> NSMenu {
-        let menu = NSMenu()
-        menu.autoenablesItems = false
-        addScrolling(to: menu, scroll: model.scroll)
-        menu.addItem(.separator())
-        addDisplay(to: menu, model: model)
-        menu.addItem(.separator())
-        addLogin(to: menu, login: model.loginItem)
-        addFanAccess(to: menu, fan: model.fan)
-        menu.addItem(.separator())
-        menu.addCommand("Mori 정보") { AboutPanel.show() }
-        let quit = menu.addItem(withTitle: "Mori 종료", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
-        quit.target = NSApp
-        return menu
+struct SettingsMenu: View {
+    let model: Monitor
+    private var preferences: MenuBarPreferences
+
+    private init(model: Monitor) {
+        self.model = model
+        preferences = MenuBarPreferences(store: model.store)
     }
 
-    private static func addScrolling(to menu: NSMenu, scroll: ScrollEngine) {
-        scroll.reconcile()
-        let reverse = menu.addItem(withTitle: "스크롤 반전", action: #selector(ScrollEngine.toggleReversal(_:)), keyEquivalent: "")
-        reverse.target = scroll
-        reverse.state = scroll.enabled ? .on : .off
-        reverse.toolTip = "트랙패드 제외"
+    static func make(for model: Monitor) -> NSHostingMenu<Self> {
+        model.scroll.reconcile()
+        model.loginItem.refresh()
+        model.fan.refresh()
+        return NSHostingMenu(rootView: Self(model: model))
+    }
+
+    var body: some View {
+        scrolling
+        Divider()
+        display
+        Divider()
+        login
+        fanAccess
+        Divider()
+        Button("Mori 정보") { AboutPanel.show() }
+        Button("Mori 종료") { NSApp.terminate(nil) }
+            .keyboardShortcut("q")
+    }
+
+    @ViewBuilder private var scrolling: some View {
+        @Bindable var scroll = model.scroll
+        Toggle("스크롤 반전", isOn: $scroll.enabled)
+            .help("트랙패드 제외")
         if scroll.enabled {
             if !scroll.trusted {
-                menu.addCommand("손쉬운 사용 허용…") { scroll.requestAccess() }
+                Button("손쉬운 사용 허용…") { scroll.requestAccess() }
             }
             if scroll.conflict {
-                menu.addNotice("Scroll Reverser 종료 필요")
+                Text("Scroll Reverser 종료 필요")
             } else if scroll.trusted && !scroll.running {
-                menu.addNotice("마우스 연결 대기 중")
+                Text("마우스 연결 대기 중")
             }
-        }
-        let steps = menu.addSubmenu("휠 한 칸 이동량", enabled: scroll.enabled)
-        for step in 0...30 {
-            steps.addCommand(step == 0 ? "시스템 기본" : "\(step)줄", checked: scroll.wheelStep == step) {
-                scroll.wheelStep = step
-            }
-        }
-    }
-
-    private static func addDisplay(to menu: NSMenu, model: Monitor) {
-        let preferences = MenuBarPreferences(store: model.store)
-        let temperature = menu.addSubmenu("온도 표시 기준")
-        for source in MenuTemperature.allCases {
-            temperature.addCommand(source.label, checked: preferences.menuTemperature == source) {
-                preferences.menuTemperature = source
-                model.configureMenu(preferences.configuration)
-            }.toolTip = source.title
-        }
-
-        let battery = menu.addSubmenu("배터리 표시")
-        for side: BatteryPosition? in [nil, .left, .right] {
-            battery.addCommand(side?.label ?? "끔", checked: preferences.batteryPlacement == side) {
-                preferences.batteryPlacement = side
-                model.configureMenu(preferences.configuration)
-            }
-        }
-
-        let interval = menu.addSubmenu("갱신 주기")
-        for seconds in Monitor.intervals {
-            interval.addCommand("\(seconds)초", checked: model.interval == seconds) {
-                if model.interval != seconds { model.interval = seconds }
-            }
-        }
-    }
-
-    private static func addLogin(to menu: NSMenu, login: LoginItem) {
-        login.refresh()
-        menu.addCommand("로그인 시 시작", checked: login.enabled) {
-            login.setEnabled(!login.enabled)
-        }
-        if login.status == .requiresApproval {
-            menu.addCommand("로그인 승인 대기 · 설정 열기…") { login.setEnabled(true) }
-        }
-        if !login.warning.isEmpty { menu.addNotice(login.warning) }
-    }
-
-    private static func addFanAccess(to menu: NSMenu, fan: FanClient) {
-        fan.refresh()
-        let access = menu.addSubmenu("팬 제어 권한")
-        if fan.status == .requiresApproval { access.addNotice("승인 대기") }
-        if fan.status == .enabled || fan.status == .requiresApproval {
-            access.addCommand("시스템 설정 열기…") { SMAppService.openSystemSettingsLoginItems() }
-            access.addItem(.separator())
-            access.addCommand(fan.active == 0 ? "권한 해제" : "자동 모드에서 해제 가능") {
-                fan.remove()
-            }.isEnabled = fan.active == 0 && !fan.busy
+            Picker("휠 한 칸 이동량", selection: $scroll.wheelStep) {
+                Text("시스템 기본").tag(0)
+                ForEach(1...30, id: \.self) { Text("\($0)줄").tag($0) }
+            }.pickerStyle(.menu)
         } else {
-            access.addNotice("수동 모드 선택 시 요청")
+            // Disabling the picker alone still leaves its parent menu openable.
+            Text("휠 한 칸 이동량")
         }
     }
-}
 
-@MainActor private final class MenuCommand: NSObject {
-    private let action: () -> Void
-    init(_ action: @escaping () -> Void) { self.action = action }
-    @objc func performCommand(_ sender: NSMenuItem) { action() }
-}
-
-@MainActor private extension NSMenu {
-    @discardableResult
-    func addCommand(_ title: String, checked: Bool = false, action: @escaping () -> Void) -> NSMenuItem {
-        let command = MenuCommand(action)
-        let item = addItem(withTitle: title, action: #selector(MenuCommand.performCommand(_:)), keyEquivalent: "")
-        item.target = command
-        item.representedObject = command // NSMenuItem.target is weak.
-        item.state = checked ? .on : .off
-        return item
+    @ViewBuilder private var display: some View {
+        @Bindable var model = model
+        Picker("온도 표시 기준", selection: Binding(
+            get: { preferences.menuTemperature },
+            set: {
+                preferences.menuTemperature = $0
+                model.configureMenu(preferences.configuration)
+            }
+        )) {
+            ForEach(MenuTemperature.allCases, id: \.self) { source in
+                Text(source.label).tag(source).help(source.title)
+            }
+        }.pickerStyle(.menu)
+        Picker("배터리 표시", selection: Binding(
+            get: { preferences.batteryPlacement },
+            set: {
+                preferences.batteryPlacement = $0
+                model.configureMenu(preferences.configuration)
+            }
+        )) {
+            Text("끔").tag(nil as BatteryPosition?)
+            ForEach(BatteryPosition.allCases, id: \.self) { side in
+                Text(side.label).tag(Optional(side))
+            }
+        }.pickerStyle(.menu)
+        Picker("갱신 주기", selection: $model.interval) {
+            ForEach(Monitor.intervals, id: \.self) { Text("\($0)초").tag($0) }
+        }.pickerStyle(.menu)
     }
 
-    func addSubmenu(_ title: String, enabled: Bool = true) -> NSMenu {
-        let item = addItem(withTitle: title, action: nil, keyEquivalent: "")
-        let menu = NSMenu(title: title)
-        menu.autoenablesItems = false
-        item.submenu = menu
-        item.isEnabled = enabled
-        return menu
+    @ViewBuilder private var login: some View {
+        let item = model.loginItem
+        Toggle("로그인 시 시작", isOn: Binding(get: { item.enabled }, set: { item.setEnabled($0) }))
+        if item.status == .requiresApproval {
+            Button("로그인 승인 대기 · 설정 열기…") { item.setEnabled(true) }
+        }
+        if !item.warning.isEmpty { Text(item.warning) }
     }
 
-    func addNotice(_ title: String) {
-        addItem(withTitle: title, action: nil, keyEquivalent: "").isEnabled = false
+    private var fanAccess: some View {
+        let fan = model.fan
+        return Menu("팬 제어 권한") {
+            if fan.status == .requiresApproval { Text("승인 대기") }
+            if fan.status == .enabled || fan.status == .requiresApproval {
+                Button("시스템 설정 열기…") { SMAppService.openSystemSettingsLoginItems() }
+                Divider()
+                Button(fan.active == 0 ? "권한 해제" : "자동 모드에서 해제 가능") { fan.remove() }
+                    .disabled(fan.active != 0 || fan.busy)
+            } else {
+                Text("수동 모드 선택 시 요청")
+            }
+        }
     }
 }

@@ -8,7 +8,7 @@ protocol ScrollTap: AnyObject {
 }
 extension MouseTap: ScrollTap {}
 
-@MainActor @Observable final class ScrollEngine: NSObject {
+@MainActor @Observable final class ScrollEngine {
     var running = false
     var conflict = false
     var trusted = false
@@ -38,7 +38,6 @@ extension MouseTap: ScrollTap {}
         let saved = store.object(forKey: "wheelStep") as? Int ?? 3
         wheelStep = (0...30).contains(saved) ? saved : 3
         enabled = store.bool(forKey: "reverseEnabled")
-        super.init()
         tap.wheelStep = wheelStep
         monitorApplications()
     }
@@ -63,10 +62,6 @@ extension MouseTap: ScrollTap {}
         reconcile()
     }
 
-    @objc func toggleReversal(_ item: NSMenuItem) {
-        enabled.toggle()
-        item.state = enabled ? .on : .off
-    }
     // Retry promptly while awaiting access. A running tap needs only an
     // occasional permission check, using the existing timer rather than a new one.
     func checkAccessIfNeeded() {

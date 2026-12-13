@@ -257,12 +257,17 @@ import IOKit.ps
                     "스크롤 반전", "휠 한 칸 이동량", "온도 표시 기준", "배터리 표시", "갱신 주기",
                     "로그인 시 시작", "팬 제어 권한", "Mori 정보", "Mori 종료"
                 ], "all settings available directly from the secondary menu")
-                check(menu.items.last?.action == #selector(NSApplication.terminate(_:)), "quit action retained")
+                let quit = try require(menu.items.last, "quit item")
+                check(quit.action != nil && quit.keyEquivalent == "q" && quit.keyEquivalentModifierMask == .command,
+                      "quit action and shortcut retained")
                 let toggle = try require(menu.items.first, "toggle item")
                 check(toggle.state == .off && menu.item(withTitle: "휠 한 칸 이동량")?.isEnabled == false,
                       "scroll reversal off disables wheel options")
                 menu.performActionForItem(at: 0)
-                check(model.scroll.enabled && toggle.state == .on, "context action updates shared scroll setting")
+                check(model.scroll.enabled, "context action updates shared scroll setting")
+                // Observation updates the hosted menu on the next SwiftUI pass.
+                RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+                check(menu.items.first?.state == .on, "hosted toggle tracks the updated setting")
                 check(model.store.bool(forKey: "reverseEnabled"), "context setting persists")
                 let reopened = SettingsMenu.make(for: model)
                 check(reopened.items.first?.state == .on, "checkmark survives reopening")
