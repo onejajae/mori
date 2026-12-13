@@ -12,7 +12,7 @@ enum PopupLayout {
     }
 }
 
-// Track the screen independently of the material used behind the dashboard.
+// Observe the available screen area without drawing over the MenuBarExtra window.
 private struct PopupScreenObserver: NSViewRepresentable {
     let update: (CGRect) -> Void
 
@@ -41,43 +41,13 @@ private struct PopupScreenObserver: NSViewRepresentable {
     func updateNSView(_ view: Observer, context: Context) { view.update = update }
 }
 
-private struct LegacyPopupBackdrop: NSViewRepresentable {
-    func makeNSView(context: Context) -> NSVisualEffectView {
-        let view = NSVisualEffectView()
-        view.blendingMode = .withinWindow
-        view.material = .hudWindow
-        view.state = .active
-        return view
-    }
-    func updateNSView(_ view: NSVisualEffectView, context: Context) {}
-}
-
 struct PopupContent: View {
     let model: Monitor
-    @Environment(\.colorScheme) private var scheme
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @State private var visibleFrame = CGRect.infinite
 
-    @ViewBuilder private var dashboard: some View {
-        let height = PopupLayout.height(manual: model.fan.active > 0)
-        let content = Dashboard(model: model, availableHeight: PopupLayout.fittedHeight(height, in: visibleFrame))
-        if #available(macOS 26, *) {
-            content.glassEffect(.regular, in: ContainerRelativeShape())
-        } else {
-            content.background {
-                LegacyPopupBackdrop()
-                    .overlay {
-                        if !reduceTransparency {
-                            scheme == .dark ? Color.white.opacity(0.055) : Color.black.opacity(0.10)
-                        }
-                    }
-                    .allowsHitTesting(false)
-            }
-        }
-    }
-
     var body: some View {
-        dashboard
+        let height = PopupLayout.height(manual: model.fan.active > 0)
+        Dashboard(model: model, availableHeight: PopupLayout.fittedHeight(height, in: visibleFrame))
             .background {
                 PopupScreenObserver { visibleFrame = $0 }.allowsHitTesting(false)
             }
