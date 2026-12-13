@@ -1,3 +1,4 @@
+// Adapted for Mori: allow zero readings, remove general writes and legacy fan control.
 //
 //  smc.swift
 //  SMC
@@ -101,6 +102,8 @@ internal struct SMCKeyData_t {
 
 internal struct SMCVal_t {
     var key: String
+    // Local read outcome, not part of the SMCKeyData_t wire format.
+    var missingKey = false
     var dataSize: UInt32 = 0
     var dataType: String = ""
     var bytes: [UInt8] = Array(repeating: 0, count: 32)
@@ -206,21 +209,23 @@ public class SMC {
     }
     
     public func getValue(_ key: String) -> Double? {
-        var result: kern_return_t = 0
-        var val: SMCVal_t = SMCVal_t(key)
-        
-        result = self.read(&val)
-        if result == kIOReturnNotFound { return nil }
+        sensorReading(key).value
+    }
+
+    // Only an explicit key-info miss is safe for the display reader to cache.
+    func sensorReading(_ key: String) -> (value: Double?, missing: Bool) {
+        var val = SMCVal_t(key)
+        let result = read(&val)
+        if result == kIOReturnNotFound { return (nil, val.missingKey) }
         if result != kIOReturnSuccess {
             print("Error read(\(key)): " + (String(cString: mach_error_string(result), encoding: String.Encoding.ascii) ?? "unknown error"))
-            return nil
+            return (nil, false)
         }
-        
+        return (decode(val), false)
+    }
+
+    private func decode(_ val: SMCVal_t) -> Double? {
         if val.dataSize > 0 {
-            if !val.bytes.contains(where: { $0 != 0 }) && val.key != "FS! " && val.key != "F0Md" && val.key != "F1Md" && val.key != "F0md" && val.key != "F1md" {
-                return nil
-            }
-            
             switch val.dataType {
             case SMCDataType.UI8.rawValue:
                 return Double(val.bytes[0])
@@ -277,364 +282,92 @@ public class SMC {
         return nil
     }
     
-    public func getStringValue(_ key: String) -> String? {
-        var result: kern_return_t = 0
-        var val: SMCVal_t = SMCVal_t(key)
-        
-        result = self.read(&val)
-        if result == kIOReturnNotFound { return nil }
-        if result != kIOReturnSuccess {
-            print("Error read(\(key)): " + (String(cString: mach_error_string(result), encoding: String.Encoding.ascii) ?? "unknown error"))
-            return nil
-        }
-        
-        if val.dataSize > 0 {
-            if !val.bytes.contains(where: { $0 != 0 }) {
-                return nil
-            }
-            
-            switch val.dataType {
-            case SMCDataType.FDS.rawValue:
-                let c1  = String(UnicodeScalar(val.bytes[4]))
-                let c2  = String(UnicodeScalar(val.bytes[5]))
-                let c3  = String(UnicodeScalar(val.bytes[6]))
-                let c4  = String(UnicodeScalar(val.bytes[7]))
-                let c5  = String(UnicodeScalar(val.bytes[8]))
-                let c6  = String(UnicodeScalar(val.bytes[9]))
-                let c7  = String(UnicodeScalar(val.bytes[10]))
-                let c8  = String(UnicodeScalar(val.bytes[11]))
-                let c9  = String(UnicodeScalar(val.bytes[12]))
-                let c10 = String(UnicodeScalar(val.bytes[13]))
-                let c11 = String(UnicodeScalar(val.bytes[14]))
-                let c12 = String(UnicodeScalar(val.bytes[15]))
-                
-                return (c1 + c2 + c3 + c4 + c5 + c6 + c7 + c8 + c9 + c10 + c11 + c12).trimmingCharacters(in: .whitespaces)
-            default:
-                print("unsupported data type \(val.dataType) for key: \(key)")
-                return nil
-            }
-        }
-        
-        return nil
+
+    func compatibleFanKeys() -> Bool {
+        var mode = SMCVal_t("F0md")
+        var target = SMCVal_t("F0Tg")
+        return read(&mode) == kIOReturnSuccess && mode.dataSize == 1 &&
+               read(&target) == kIOReturnSuccess && target.dataSize == 4 && target.dataType == "flt "
     }
-    
-    public func getAllKeys() -> [String] {
-        var list: [String] = []
-        
-        let keysNum: Double? = self.getValue("#KEY")
-        if keysNum == nil {
-            print("ERROR no keys count found")
-            return list
-        }
-        
-        var result: kern_return_t = 0
-        var input: SMCKeyData_t = SMCKeyData_t()
-        var output: SMCKeyData_t = SMCKeyData_t()
-        
-        for i in 0..<Int(keysNum!) {
-            input = SMCKeyData_t()
-            output = SMCKeyData_t()
-            
-            input.data8 = SMCKeys.readIndex.rawValue
-            input.data32 = UInt32(i)
-            
-            result = self.call(SMCKeys.kernelIndex.rawValue, input: &input, output: &output)
-            if result != kIOReturnSuccess || output.result != 0 {
-                continue
-            }
-            
-            list.append(output.key.toString())
-        }
-        
-        return list
-    }
-    
-    public func write(_ key: String, _ newValue: Int) -> kern_return_t {
-        guard (0...16383).contains(newValue) else { return kIOReturnBadArgument }
-        var value = SMCVal_t(key)
-        value.dataSize = 2
-        value.bytes = [UInt8(newValue >> 6), UInt8((newValue << 2) ^ ((newValue >> 6) << 8)), UInt8(0), UInt8(0), UInt8(0), UInt8(0),
-                       UInt8(0), UInt8(0), UInt8(0), UInt8(0), UInt8(0), UInt8(0),
-                       UInt8(0), UInt8(0), UInt8(0), UInt8(0), UInt8(0), UInt8(0),
-                       UInt8(0), UInt8(0), UInt8(0), UInt8(0), UInt8(0), UInt8(0),
-                       UInt8(0), UInt8(0), UInt8(0), UInt8(0), UInt8(0), UInt8(0),
-                       UInt8(0), UInt8(0)]
-                       
-        return self.write(value)
-    }
-    
-    // MARK: - fans
-    
-    public func fanModeKey(_ id: Int) -> String {
-        #if arch(arm64)
-        if self._fanModeKeyIsLower == nil {
-            var probe = SMCVal_t("F0md")
-            self._fanModeKeyIsLower = self.read(&probe) == kIOReturnSuccess && probe.dataSize > 0
-        }
-        return self._fanModeKeyIsLower! ? "F\(id)md" : "F\(id)Md"
-        #else
-        return "F\(id)Md"
-        #endif
-    }
-    
-    public func setFanMode(_ id: Int, mode: FanMode) {
-        guard (0...9).contains(id) else {
-            print("Error: invalid fan id \(id)")
-            return
-        }
-        #if arch(arm64)
-        if mode == .forced {
-            if !self.unlockFanControl(fanId: id) { return }
-        } else {
-            let modeKey = self.fanModeKey(id)
-            let targetKey = "F\(id)Tg"
-            
-            if self.getValue(modeKey) != nil {
-                var modeVal = SMCVal_t(modeKey)
-                let readResult = self.read(&modeVal)
-                guard readResult == kIOReturnSuccess else {
-                    print(self.smcError("read", key: modeKey, result: readResult))
-                    return
-                }
-                if modeVal.bytes[0] != 0 {
-                    modeVal.bytes[0] = 0
-                    if !self.writeWithRetry(modeVal) { return }
-                }
-            }
-            
-            var targetValue = SMCVal_t(targetKey)
-            let result = self.read(&targetValue)
-            guard result == kIOReturnSuccess else {
-                print(self.smcError("read", key: targetKey, result: result))
-                return
-            }
-            
-            let bytes = Float(0).bytes
-            targetValue.bytes[0] = bytes[0]
-            targetValue.bytes[1] = bytes[1]
-            targetValue.bytes[2] = bytes[2]
-            targetValue.bytes[3] = bytes[3]
-            
-            if !self.writeWithRetry(targetValue) { return }
-        }
-        #else
-        // Intel
-        if self.getValue("F\(id)Md") != nil {
-            var result: kern_return_t = 0
-            var value = SMCVal_t("F\(id)Md")
-            
-            result = self.read(&value)
-            if result != kIOReturnSuccess {
-                print("Error read fan mode: " + (String(cString: mach_error_string(result), encoding: String.Encoding.ascii) ?? "unknown error"))
-                return
-            }
-            
-            value.bytes = [UInt8(mode.rawValue), UInt8(0), UInt8(0), UInt8(0), UInt8(0), UInt8(0),
-                                   UInt8(0), UInt8(0), UInt8(0), UInt8(0), UInt8(0), UInt8(0),
-                                   UInt8(0), UInt8(0), UInt8(0), UInt8(0), UInt8(0), UInt8(0),
-                                   UInt8(0), UInt8(0), UInt8(0), UInt8(0), UInt8(0), UInt8(0),
-                                   UInt8(0), UInt8(0), UInt8(0), UInt8(0), UInt8(0), UInt8(0),
-                                   UInt8(0), UInt8(0)]
-                                   
-            result = self.write(value)
-            if result != kIOReturnSuccess {
-                print("Error write: " + (String(cString: mach_error_string(result), encoding: String.Encoding.ascii) ?? "unknown error"))
-                return
-            }
-        }
-        
-        var result: kern_return_t = 0
-        var value = SMCVal_t("FS! ")
-        
-        result = self.read(&value)
-        if result != kIOReturnSuccess {
-            print("Error read fan mode: " + (String(cString: mach_error_string(result), encoding: String.Encoding.ascii) ?? "unknown error"))
-            return
-        }
-        
-        let fansMode = UInt16(bytes: (value.bytes[0], value.bytes[1]))
-        let fanBit = UInt16(1) << id
-        let newMode = mode.isAutomatic ? fansMode & ~fanBit : fansMode | fanBit
-        if fansMode == newMode { return }
-        value.bytes[0] = UInt8(newMode >> 8)
-        value.bytes[1] = UInt8(newMode & 0xff)
-        
-        result = self.write(value)
-        if result != kIOReturnSuccess {
-            print("Error write: " + (String(cString: mach_error_string(result), encoding: String.Encoding.ascii) ?? "unknown error"))
-            return
-        }
-        #endif
-    }
-    
-    public func setFanSpeed(_ id: Int, speed: Int) {
-        guard (0...9).contains(id), speed >= 0 else {
-            print("Error: invalid fan id or speed")
-            return
-        }
-        if let maxSpeed = self.getValue("F\(id)Mx"),
-           speed > Int(maxSpeed) {
-            return self.setFanSpeed(id, speed: Int(maxSpeed))
-        }
-        
-        #if arch(arm64)
-        var modeVal = SMCVal_t(self.fanModeKey(id))
-        let modeResult = self.read(&modeVal)
-        guard modeResult == kIOReturnSuccess else {
-            print("Error read fan mode: " + (String(cString: mach_error_string(modeResult), encoding: String.Encoding.ascii) ?? "unknown error"))
-            return
-        }
-        if modeVal.bytes[0] != 1 {
-            if !self.unlockFanControl(fanId: id) { return }
-        }
-        #endif
-        
-        var result: kern_return_t = 0
-        var value = SMCVal_t("F\(id)Tg")
-        
-        result = self.read(&value)
-        if result != kIOReturnSuccess {
-            print("Error read fan value: " + (String(cString: mach_error_string(result), encoding: String.Encoding.ascii) ?? "unknown error"))
-            return
-        }
-        
-        if value.dataType == "flt " {
-            let bytes = Float(speed).bytes
-            value.bytes[0] = bytes[0]
-            value.bytes[1] = bytes[1]
-            value.bytes[2] = bytes[2]
-            value.bytes[3] = bytes[3]
-        } else if value.dataType == "fpe2" {
-            guard speed <= 16383 else {
-                print("Error: fan speed exceeds fpe2 range")
-                return
-            }
-            value.bytes[0] = UInt8(speed >> 6)
-            value.bytes[1] = UInt8((speed << 2) ^ ((speed >> 6) << 8))
-            value.bytes[2] = UInt8(0)
-            value.bytes[3] = UInt8(0)
-        } else {
-            print("Error: unsupported fan target type \(value.dataType)")
-            return
-        }
-        
-        #if arch(arm64)
-        if !self.writeWithRetry(value) {
-            return
-        }
-        #else
-        result = self.write(value)
-        if result != kIOReturnSuccess {
-            print("Error write: " + (String(cString: mach_error_string(result), encoding: String.Encoding.ascii) ?? "unknown error"))
-            return
-        }
-        #endif
-    }
-    
-    // MARK: - Apple Silicon Fan Control
-    
-    #if arch(arm64)
-    /// Format SMC error for logging with context
-    private func smcError(_ operation: String, key: String, result: kern_return_t) -> String {
-        let errorDesc = String(cString: mach_error_string(result), encoding: String.Encoding.ascii) ?? "unknown error"
-        return "[\(key)] \(operation) failed: \(errorDesc) (0x\(String(result, radix: 16)))"
-    }
-    
-    private func writeWithRetry(_ value: SMCVal_t, maxAttempts: Int = 10, delayMicros: UInt32 = 50_000) -> Bool {
-        let mutableValue = value
-        var lastResult: kern_return_t = kIOReturnSuccess
-        for attempt in 0..<maxAttempts {
-            lastResult = self.write(mutableValue)
-            if lastResult == kIOReturnSuccess {
-                return true
-            }
-            if attempt < maxAttempts - 1 {
-                usleep(delayMicros)
-            }
-        }
-        print(self.smcError("write", key: value.key, result: lastResult))
+
+    #if FAN_SERVICE
+    // M5 single-fan path. Keep write errors distinct from delayed sensor readback.
+    private(set) var lastFanIssue = ""
+    private var firmwareResult: UInt8 = 0
+
+    private func fanError(_ text: String) -> Bool {
+        lastFanIssue = text
+        NSLog("Mori Fan: %@", text)
         return false
     }
-    
-    private func unlockFanControl(fanId: Int) -> Bool {
-        // Try direct mode write first (works on M5+ without Ftst)
-        let modeKey = self.fanModeKey(fanId)
-        var modeVal = SMCVal_t(modeKey)
-        let modeRead = self.read(&modeVal)
-        guard modeRead == kIOReturnSuccess else {
-            print(self.smcError("read", key: modeKey, result: modeRead))
-            return false
+
+    private func writeFan(_ value: SMCVal_t) -> Bool {
+        firmwareResult = 0
+        let rc = write(value)
+        guard rc == kIOReturnSuccess else {
+            let code = firmwareResult != 0 ? String(format: "SMC 0x%02X", firmwareResult)
+                                           : String(format: "IOKit 0x%08X", UInt32(bitPattern: rc))
+            return fanError("\(value.key) 쓰기 실패 (\(code))")
         }
-        modeVal.bytes[0] = 1
-        if self.write(modeVal) == kIOReturnSuccess {
-            return true
-        }
-        
-        // Direct failed; try Ftst unlock (M1-M4)
-        var ftstVal = SMCVal_t("Ftst")
-        let ftstResult = self.read(&ftstVal)
-        guard ftstResult == kIOReturnSuccess, ftstVal.dataSize > 0 else {
-            return false
-        }
-        
-        if ftstVal.bytes[0] == 1 {
-            return self.retryModeWrite(fanId: fanId, maxAttempts: 20)
-        }
-        
-        ftstVal.bytes[0] = 1
-        if !self.writeWithRetry(ftstVal, maxAttempts: 100) {
-            return false
-        }
-        
-        // Wait for thermalmonitord to yield control
-        usleep(3_000_000)
-        
-        return self.retryModeWrite(fanId: fanId, maxAttempts: 300)
+        return true
     }
-    
-    private func retryModeWrite(fanId: Int, maxAttempts: Int) -> Bool {
-        let modeKey = self.fanModeKey(fanId)
-        var modeVal = SMCVal_t(modeKey)
-        let result = self.read(&modeVal)
-        guard result == kIOReturnSuccess else {
-            print(self.smcError("read", key: modeKey, result: result))
-            return false
+
+    func setManualTarget(_ rpm: Int) -> Bool {
+        lastFanIssue = ""
+        guard let minRPM = getValue("F0Mn"), let maxRPM = getValue("F0Mx"),
+              Double(rpm) >= minRPM, Double(rpm) <= maxRPM else {
+            return fanError("회전수 범위 확인 실패")
         }
-        modeVal.bytes[0] = 1
-        return self.writeWithRetry(modeVal, maxAttempts: maxAttempts, delayMicros: 100_000)
-    }
-    
-    public func resetFanControl() -> Bool {
-        var value = SMCVal_t("Ftst")
-        let result = self.read(&value)
-        if result == kIOReturnSuccess && value.dataSize > 0 {
-            if value.bytes[0] == 0 { return true }
-            value.bytes[0] = 0
-            return self.writeWithRetry(value)
+        var mode = SMCVal_t("F0md")
+        var target = SMCVal_t("F0Tg")
+        guard read(&mode) == kIOReturnSuccess, mode.dataSize == 1 else {
+            return fanError("팬 모드 읽기 실패 (F0md)")
         }
-        
-        // Ftst absent (M5+): reset fan modes directly
-        guard let count = self.getValue("FNum") else { return false }
-        var success = true
-        for i in 0..<Int(count) {
-            let modeKey = self.fanModeKey(i)
-            var modeVal = SMCVal_t(modeKey)
-            let readResult = self.read(&modeVal)
-            guard readResult == kIOReturnSuccess else {
-                success = false
-                continue
+        guard read(&target) == kIOReturnSuccess, target.dataSize == 4, target.dataType == "flt " else {
+            return fanError("목표 속도 읽기 실패 (F0Tg)")
+        }
+        if mode.bytes[0] != 1 {
+            mode.bytes[0] = 1
+            guard writeFan(mode) else { return false }
+            guard FanReadback.wait(attempts: 8, delay: 0.025, until: { self.getValue("F0md") == 1 }) else {
+                return fanError("수동 전환 확인 실패 (F0md)")
             }
-            if modeVal.bytes[0] == 0 { continue }
-            modeVal.bytes[0] = 0
-            if !self.writeWithRetry(modeVal) { success = false }
         }
-        return success
+        target.bytes.replaceSubrange(0..<4, with: Float(rpm).bytes)
+        guard writeFan(target) else { return false }
+
+        // The sensor can still report its old value for several reads after a successful write.
+        var actual: Double?
+        var modeRead: Double?
+        let confirmed = FanReadback.wait(attempts: 31, delay: 0.05) {
+            modeRead = self.getValue("F0md")
+            actual = self.getValue("F0Tg")
+            return FanReadback.matches(mode: modeRead, target: actual, request: rpm)
+        }
+        if !confirmed {
+            let value = actual.map { String(format: "%.1f", $0) } ?? "–"
+            let measured = getValue("F0Ac").map { String(format: "%.1f", $0) } ?? "–"
+            let state = modeRead.map { String(format: "%.0f", $0) } ?? "–"
+            return fanError("목표 속도 확인 실패 (요청 \(rpm), 목표 \(value), 현재 \(measured) RPM, 모드 \(state))")
+        }
+        return true
     }
-    
+
+    func useSystemFan() -> Bool {
+        var mode = SMCVal_t("F0md")
+        guard read(&mode) == kIOReturnSuccess, mode.dataSize == 1 else {
+            return fanError("자동 복귀 중 팬 모드 확인 실패")
+        }
+        if mode.bytes[0] == 0 || mode.bytes[0] == 3 { return true }
+        mode.bytes[0] = 0
+        guard writeFan(mode) else { return false }
+        return FanReadback.wait(attempts: 11, delay: 0.025) {
+            guard let current = self.getValue("F0md") else { return false }
+            return current == 0 || current == 3
+        }
+    }
     #endif
-    
-    // MARK: - internal functions
-    
+
     private func read(_ value: UnsafeMutablePointer<SMCVal_t>) -> kern_return_t {
         guard value.pointee.key.count == 4, value.pointee.key.utf8.count == 4 else { return kIOReturnBadArgument }
         self.keyInfoLock.lock()
@@ -656,7 +389,10 @@ public class SMC {
                 return result
             }
             // SMC reports an unavailable key as 0x84 during sensor probing.
-            if output.result == 0x84 { return kIOReturnNotFound }
+            if output.result == 0x84 {
+                value.pointee.missingKey = true
+                return kIOReturnNotFound
+            }
             if output.result != 0 { return kIOReturnError }
             keyInfo = output.keyInfo
             cacheable = output.result == 0 && keyInfo.dataSize > 0 && keyInfo.dataSize <= value.pointee.bytes.count && keyInfo.dataType != 0
@@ -684,6 +420,7 @@ public class SMC {
         return kIOReturnSuccess
     }
     
+    #if FAN_SERVICE
     private func write(_ value: SMCVal_t) -> kern_return_t {
         guard value.key.count == 4, value.key.utf8.count == 4 else { return kIOReturnBadArgument }
         var input = SMCKeyData_t()
@@ -707,12 +444,14 @@ public class SMC {
         // IOKit can return kIOReturnSuccess but SMC firmware may still reject the write.
         // Check SMC-level result code (0x00 = success, non-zero = error)
         if output.result != 0x00 {
+            firmwareResult = output.result
             return kIOReturnError
         }
         
         return kIOReturnSuccess
     }
     
+    #endif
     private func call(_ index: UInt8, input: inout SMCKeyData_t, output: inout SMCKeyData_t) -> kern_return_t {
         let inputSize = MemoryLayout<SMCKeyData_t>.stride
         var outputSize = MemoryLayout<SMCKeyData_t>.stride

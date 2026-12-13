@@ -1,0 +1,99 @@
+import Foundation
+
+// This target links a fake device instead of the SMC implementation. No hardware writes.
+final class SMC {
+    static let shared = SMC()
+    var readings = ["F0Mn":2317.0,"F0Mx":6550,"FNum":1,"F0md":0,"F0Tg":0]
+    var failTarget = false, failRestore = false
+    var restores = 0
+    let lastFanIssue = "F0Tg 쓰기 실패"
+    func getValue(_ key: String) -> Double? { readings[key] }
+    func setManualTarget(_ value: Int) -> Bool {
+        readings["F0md"] = 1
+        if failTarget { return false }
+        readings["F0Tg"] = Double(value)
+        return true
+    }
+    func useSystemFan() -> Bool {
+        restores += 1
+        guard !failRestore else { return false }
+        readings["F0md"] = 0
+        return true
+    }
+}
+enum Hardware {
+    static let model = "Mac17,2"
+    static let cpuKeys = ["cpu"], gpuKeys = ["gpu"]
+    static var heat = 55.0
+    static var missing = false
+    static func temperatures(_ keys: [String]) -> [Double] {
+        if missing && keys == gpuKeys { return [] }
+        return [heat]
+    }
+}
+let suite = "Mori.Fan.Tests."+UUID().uuidString
+let prefs = UserDefaults(suiteName: suite)!
+var time = 100.0
+let c = Controller(preferences: prefs, time: { time })
+let hw = SMC.shared
+let owner = UUID()
+var count = 0
+func check(_ condition: Bool, _ name: String) {
+    if !condition { print("FAIL", name); exit(1) }
+    count += 1
+}
+func apply(_ value: Int = 2317) -> Bool { c.change(value, by:owner).isEmpty }
+c.queue.sync {
+    prefs.set(true, forKey:"MoriOwnsFan")
+    c.start()
+    check(hw.restores == 1 && !prefs.bool(forKey:"MoriOwnsFan"), "recover interrupted session")
+    check(apply() && hw.readings["F0Tg"] == 2317, "enter minimum")
+    check(!c.change(6550, by:UUID()).isEmpty, "reject concurrent client")
+    time += 7
+    check(c.ping(owner).isEmpty, "renew")
+    time += 10
+    c.check()
+    check(hw.readings["F0md"] == 1, "keep renewed target")
+    time += 3
+    c.check()
+    check(hw.readings["F0md"] == 0, "restore on timeout")
+    hw.readings["F0md"] = 1
+    check(!apply() && hw.readings["F0md"] == 1, "do not take over another app")
+    hw.readings["F0md"] = 0
+    check(!apply(-1) && hw.readings["F0md"] == 0, "reject obsolete curve")
+    check(apply(3500) && hw.readings["F0Tg"] == 3500, "manual slider target")
+    check(apply(4321) && hw.readings["F0Tg"] == 4321, "adjust manual speed")
+    check(!apply(6551) && hw.readings["F0md"] == 0, "reject above maximum")
+    check(!apply(2316) && hw.readings["F0md"] == 0, "reject below minimum")
+    check(apply(6550) && hw.readings["F0Tg"] == 6550, "enter maximum")
+    check(apply(2317) && hw.readings["F0Tg"] == 2317, "switch to minimum")
+    Hardware.heat = 82
+    c.check()
+    check(hw.readings["F0Tg"] == 6550, "raise speed")
+    Hardware.heat = 65
+    c.check()
+    check(hw.readings["F0Tg"] == 2317, "restore selected speed when temperature falls")
+    Hardware.heat = 90
+    c.check()
+    check(hw.readings["F0md"] == 0, "thermal fallback")
+    Hardware.heat = 60
+    hw.failTarget = true
+    let failed = c.change(2317, by: owner)
+    check(failed.contains("F0Tg") && failed.contains("자동 모드") && hw.readings["F0md"] == 0, "partial write error and rollback")
+    hw.failTarget = false
+    check(apply(), "re-enter")
+    Hardware.missing = true
+    c.check()
+    check(hw.readings["F0md"] == 0, "missing sensor fallback")
+    Hardware.missing = false
+    check(apply(), "recover sensor")
+    hw.failRestore = true
+    c.disconnect(owner)
+    check(prefs.bool(forKey:"MoriOwnsFan") && hw.readings["F0md"] == 1, "retain recovery marker")
+    hw.failRestore = false
+    c.check()
+    check(!prefs.bool(forKey:"MoriOwnsFan") && hw.readings["F0md"] == 0, "retry on disconnect")
+    check(apply() && apply(0) && hw.readings["F0md"] == 0, "manual release")
+}
+prefs.removePersistentDomain(forName: suite)
+print("Passed",count,"simulated fan service checks")
