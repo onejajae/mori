@@ -128,7 +128,12 @@ final class StatusButtonCache {
 
 struct MenuBarLabel: View {
     let model: Monitor
-    var preferences = MenuBarPreferences()
+    var preferences: MenuBarPreferences
+
+    init(model: Monitor) {
+        self.model = model
+        preferences = MenuBarPreferences(store: model.store)
+    }
 
     var body: some View {
         Image(nsImage: model.menu.image)

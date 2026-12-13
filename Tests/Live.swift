@@ -1,0 +1,94 @@
+import SwiftUI
+import ServiceManagement
+import IOKit.ps
+
+@MainActor extension Checks {
+    func live() {
+        run("core topology") {
+            let topology = CPUUsage.groups()
+            if Hardware.supportsFanControl(Hardware.model) {
+                check(topology.filter { $0.value == .efficiency }.keys.sorted() == Array(0...5), "M5 efficiency cluster mapping")
+                check(topology.filter { $0.value == .superCore }.keys.sorted() == Array(6...9), "M5 super cluster mapping")
+            }
+        }
+        run("sensor readout") {
+            let paused = try require(source(), "paused battery")
+            let reader = Reader()
+            _ = reader.read()
+            // Use the shortest production interval so the Mach CPU counters can advance.
+            Thread.sleep(forTimeInterval: 1)
+            let s = reader.read()
+            print(Hardware.model, "CPU",s.cpu.show("°"),"E",s.cpuUsage.efficiency.show("%"),"S",s.cpuUsage.superCore.show("%"),"GPU",s.gpu.show("°"),s.gpuLoad.show("%"),"FAN",s.rpm.show("rpm"),s.modeText,"RAM",s.used.show(" GB",digits:1),"PWR",s.system.show(" W",digits:1),"BAT",s.battery.watts.show(" W",digits:1))
+            if Hardware.supportsFanControl(Hardware.model) {
+                check(BatteryStatus.current() != nil && s.battery.level != nil, "IOPowerSources internal battery")
+                check(SMC.shared.compatibleFanKeys(), "M5 fan key types")
+                check(s.cpu != nil && s.gpu != nil && s.cpuUsage.total != nil && s.cpuUsage.efficiency != nil && s.cpuUsage.superCore != nil && s.gpuLoad != nil, "live temperatures and utilization")
+                check(s.rpm != nil && s.high != nil && s.low != nil && s.mode != nil, "live fan")
+                check(s.system != nil && s.battery.watts != nil && s.used != nil, "live power and memory")
+            }
+            for scope in [SensorScope.menuCPU, .menuGPU] {
+                let lightweight = reader.read(status: paused, scope: scope)
+                check(lightweight.cpuUsage.total == nil && lightweight.gpuLoad == nil && lightweight.used == nil &&
+                      lightweight.system == nil && lightweight.battery.watts == nil && lightweight.mode == nil &&
+                      lightweight.low == nil && lightweight.target == nil, "skip dashboard-only sensors")
+                check(lightweight.battery.level == 80 && lightweight.battery.bolt == .outline, "battery status without wattage")
+                if Hardware.supportsFanControl(Hardware.model) {
+                    check((lightweight.cpu != nil) == scope.cpu && (lightweight.gpu != nil) == scope.gpu &&
+                          lightweight.fanPercent != nil, "only the selected temperature group and fan")
+                }
+            }
+        }
+        run("sampling lifecycle") {
+            try withMonitor { model in
+                let paused = try require(source(), "paused battery")
+                let charged = try require(source([kIOPSIsChargingKey: true]), "charging battery")
+                let unplugged = try require(source([kIOPSPowerSourceStateKey: kIOPSBatteryPowerValue]), "unplugged battery")
+                model.start()
+                model.interval = 10
+                model.powerSourceChanged(unplugged)
+                model.powerSourceChanged(charged)
+                waitUntil { model.menu.sample.battery.bolt == .filled }
+                check(model.menu.sample.battery.bolt == .filled && model.menu.sample.battery.level == 80, "latest power event wins during a sensor read")
+                model.powerSourceChanged(paused)
+                waitUntil { model.menu.sample.battery.bolt == .outline }
+                check(model.menu.sample.battery.bolt == .outline, "power events bypass the ten-second timer")
+                model.powerSourceChanged(BatteryStatus.current())
+                check(model.scope == .menuCPU && model.sample.cpu == nil, "hidden dashboard not published")
+                model.configureMenu(MenuConfiguration(temperature: .gpu))
+                waitUntil { model.menu.configuration.temperature == .gpu }
+                check(model.scope == .menuGPU && model.menu.sample.cpu == nil, "menu GPU selection applies without waiting for timer")
+                model.showPopup()
+                waitUntil { model.sample.cpuUsage.total != nil }
+                check(model.scope == .overview && model.popupVisible, "open dashboard overrides menu-only sensor reads")
+                if Hardware.supportsFanControl(Hardware.model) {
+                    check(model.sample.cpuUsage.total != nil && model.sample.system != nil && model.sample.used != nil,
+                          "active dashboard primes CPU and power even with a ten-second interval")
+                }
+                model.selectPage(.settings)
+                check(model.scope == .menuGPU, "settings uses menu-only reads")
+                model.selectPage(.home)
+                model.hidePopup()
+                check(!model.popupVisible && model.scope == .menuGPU, "dismissal restores selected sensors")
+                model.configureMenu(MenuConfiguration())
+                waitUntil { model.menu.configuration.temperature == .cpu }
+                model.setScreensAsleep(true)
+                let beforeSleep = model.menu.sample
+                model.powerSourceChanged(beforeSleep.battery.bolt == .filled ? unplugged : charged)
+                model.tick()
+                RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.12))
+                check(MenuPixels(model.menu.sample, configuration: MenuConfiguration()) == MenuPixels(beforeSleep, configuration: MenuConfiguration()), "screen sleep suspends sensor reads")
+                model.configureMenu(MenuConfiguration(temperature: .gpu))
+                model.setScreensAsleep(false)
+                waitUntil { model.menu.configuration.temperature == .gpu }
+                check(model.menu.configuration.temperature == .gpu, "wake refreshes the menu")
+            }
+        }
+    }
+
+    private func waitUntil(_ condition: () -> Bool) {
+        let deadline = ProcessInfo.processInfo.systemUptime + 2
+        while !condition() && ProcessInfo.processInfo.systemUptime < deadline {
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01))
+        }
+    }
+}

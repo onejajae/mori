@@ -66,7 +66,8 @@ struct MenuPixels: Equatable {
 
 @Observable final class Monitor {
     let fan: FanClient
-    let scroll = ScrollEngine()
+    let store: UserDefaults
+    let scroll: ScrollEngine
     // MenuBarExtra retains the hidden dashboard. Keep its dependencies separate
     // so a temperature change cannot animate offscreen gauges.
     var sample = Sample()
@@ -77,8 +78,8 @@ struct MenuPixels: Equatable {
     private(set) var loginStatus: SMAppService.Status = .notRegistered
     var login: Bool { loginStatus == .enabled || loginStatus == .requiresApproval }
     var warning = ""
-    var interval = UserDefaults.standard.integer(forKey: "interval") {
-        didSet { UserDefaults.standard.set(interval, forKey: "interval"); schedule() }
+    var interval: Int {
+        didSet { store.set(interval, forKey: "interval"); schedule() }
     }
     private let loginService: ServiceRegistration
     private let openLoginSettings: () -> Void
@@ -87,7 +88,7 @@ struct MenuPixels: Equatable {
     @ObservationIgnored private var page: Page = .home
     @ObservationIgnored private var timer: Timer?
     private let queue = DispatchQueue(label: "Mori.Measure", qos: .utility)
-    private let reader = Reader()
+    @ObservationIgnored private lazy var reader = Reader()
     @ObservationIgnored private var reading = false
     @ObservationIgnored private var sleeping = false
     @ObservationIgnored private var screensAsleep = false
@@ -96,21 +97,31 @@ struct MenuPixels: Equatable {
     @ObservationIgnored private var batteryStatus: BatteryStatus?
     @ObservationIgnored private var observers: [NSObjectProtocol] = []
 
-    private var canSample: Bool { !stopped && !sleeping && !screensAsleep }
+    private var canSample: Bool { !observers.isEmpty && !stopped && !sleeping && !screensAsleep }
 
     var scope: SensorScope {
         popupVisible && page == .home ? .overview : configuration.temperature.menuScope
     }
 
-    init(configuration: MenuConfiguration = MenuConfiguration(),
+    init(store: UserDefaults = .standard, tap: ScrollTap = MouseTap(),
          fan: FanClient = FanClient(), loginService: ServiceRegistration = SMAppService.mainApp,
          openLoginSettings: @escaping () -> Void = { SMAppService.openSystemSettingsLoginItems() }) {
+        self.store = store
+        self.scroll = ScrollEngine(store: store, tap: tap)
+        let configuration = MenuBarPreferences(store: store).configuration
         self.configuration = configuration
         self.menu = MenuBarOutput(configuration: configuration)
         self.fan = fan
         self.loginService = loginService
         self.openLoginSettings = openLoginSettings
-        if ![1,2,3,5,10].contains(interval) { interval = 3 }
+        let saved = store.integer(forKey: "interval")
+        self.interval = Self.intervals.contains(saved) ? saved : 3
+    }
+
+    static let intervals = [1, 2, 3, 5, 10]
+
+    func start() {
+        guard !stopped, observers.isEmpty else { return }
         let nc = NSWorkspace.shared.notificationCenter
         observers.append(nc.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
             self?.sleeping = true
@@ -225,7 +236,7 @@ struct MenuPixels: Equatable {
     }
 
     private func resetUsage() {
-        queue.async { [reader] in reader.resetCPUUsage() }
+        queue.async { [self] in reader.resetCPUUsage() }
     }
 
     func schedule() {

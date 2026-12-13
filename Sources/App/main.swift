@@ -2,10 +2,11 @@ import AppKit
 import SwiftUI
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    lazy var model = Monitor(configuration: MenuBarPreferences().configuration)
+    lazy var model = Monitor()
     private var clicks: Any?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        model.start()
         // SwiftUI owns primary clicks. AppKit forwards secondary clicks on the
         // status button to this process, including Control-click on macOS 27.
         clicks = NSEvent.addLocalMonitorForEvents(matching: [.rightMouseDown, .leftMouseDown]) { [weak self] event in

@@ -12,7 +12,7 @@ case "${1:-}" in
     "")
         out=.build
         ;;
-    *) echo "Usage: $0 [test]" >&2; exit 2 ;;
+    *) echo "Usage: $0 [test [logic|live|render|fan|scroll]]" >&2; exit 2 ;;
 esac
 compile_scroll "$out/obj"
 base=("${swiftflags[@]}" "${hardware_sources[@]}" "$out/Signer.swift")
@@ -23,13 +23,40 @@ compile_products() {
 }
 
 if [[ "${1:-}" == test ]]; then
-    compile_products "$out/FanService" "$out/Mori"
-    xcrun swiftc "${base[@]}" "${ui[@]}" Tests/*.swift -o "$out/Checks"
-    "$out/Checks"
-    xcrun swiftc "${base[@]}" "${service_sources[@]}" Tests/Fan/*.swift -o "$out/FanChecks"
-    "$out/FanChecks"
-    ./Scripts/test-scroll.sh
-    exit
+    suite="${2:-all}"
+    case "$suite" in
+        all|logic|live|render|fan|scroll) ;;
+        *) echo "Unknown suite: $suite" >&2; exit 2 ;;
+    esac
+    if [[ "$suite" == all ]]; then
+        compile_products "$out/FanService" "$out/Mori"
+    fi
+    failed=()
+    run_suite() {
+        local name="$1"
+        shift
+        if ! "$@"; then failed+=("$name"); fi
+    }
+    if [[ "$suite" != scroll && "$suite" != fan ]]; then
+        xcrun swiftc "${base[@]}" "${ui[@]}" Tests/Support/*.swift Tests/*.swift -o "$out/Checks"
+        for name in logic live render; do
+            if [[ "$suite" == all || "$suite" == "$name" ]]; then
+                run_suite "$name" "$out/Checks" "$name"
+            fi
+        done
+    fi
+    if [[ "$suite" == all || "$suite" == fan ]]; then
+        xcrun swiftc "${base[@]}" "${service_sources[@]}" Tests/Support/*.swift Tests/Fan/*.swift -o "$out/FanChecks"
+        run_suite fan "$out/FanChecks"
+    fi
+    if [[ "$suite" == all || "$suite" == scroll ]]; then
+        run_suite scroll ./Scripts/test-scroll.sh
+    fi
+    if (( ${#failed[@]} )); then
+        echo "Failed test suites: ${failed[*]}" >&2
+        exit 1
+    fi
+    exit 0
 fi
 
 app="${MORI_OUTPUT_DIR:-dist}/Mori.app"

@@ -253,7 +253,12 @@ private struct SettingsRow<Control: View>: View {
 
 private struct MenuBarSettings: View {
     @Bindable var model: Monitor
-    private var preferences = MenuBarPreferences()
+    private var preferences: MenuBarPreferences
+
+    init(model: Monitor) {
+        self.model = model
+        preferences = MenuBarPreferences(store: model.store)
+    }
     private let placements: [BatteryPosition?] = [nil, .left, .right]
 
     var body: some View {
@@ -275,7 +280,7 @@ private struct MenuBarSettings: View {
             Divider()
             SettingsRow(title: "갱신 주기") {
                 Picker("갱신 주기", selection: $model.interval) {
-                    ForEach([1, 2, 3, 5, 10], id: \.self) { Text("\($0)초").tag($0) }
+                    ForEach(Monitor.intervals, id: \.self) { Text("\($0)초").tag($0) }
                 }.labelsHidden().fixedSize()
             }
         }

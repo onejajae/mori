@@ -1,33 +1,42 @@
 import AppKit
 import Combine
 
+protocol ScrollTap: AnyObject {
+    var wheelStep: Int { get set }
+    var isActive: Bool { get set }
+}
+extension MouseTap: ScrollTap {}
+
 final class ScrollEngine: NSObject, ObservableObject {
     @Published var running = false
     @Published var conflict = false
     @Published var trusted = false
     // Zero uses macOS acceleration. All discrete wheels share this value.
-    @Published var wheelStep: Int = {
-        let saved = UserDefaults.standard.object(forKey: "wheelStep") as? Int ?? 3
-        return (0...30).contains(saved) ? saved : 3
-    }() {
+    @Published var wheelStep: Int {
         didSet {
             tap.wheelStep = wheelStep
-            UserDefaults.standard.set(wheelStep, forKey: "wheelStep")
+            store.set(wheelStep, forKey: "wheelStep")
         }
     }
-    @Published var enabled = UserDefaults.standard.bool(forKey: "reverseEnabled") {
+    @Published var enabled: Bool {
         didSet {
             guard oldValue != enabled else { return }
-            UserDefaults.standard.set(enabled, forKey: "reverseEnabled")
+            store.set(enabled, forKey: "reverseEnabled")
             monitorApplications()
         }
     }
-    private let tap = MouseTap()
+    private let tap: ScrollTap
+    private let store: UserDefaults
     private static let other = "com.pilotmoon.scroll-reverser"
     private var applications: AnyCancellable?
     private var lastAccessCheck = -Double.infinity
 
-    override init() {
+    init(store: UserDefaults = .standard, tap: ScrollTap = MouseTap()) {
+        self.store = store
+        self.tap = tap
+        let saved = store.object(forKey: "wheelStep") as? Int ?? 3
+        wheelStep = (0...30).contains(saved) ? saved : 3
+        enabled = store.bool(forKey: "reverseEnabled")
         super.init()
         tap.wheelStep = wheelStep
         monitorApplications()

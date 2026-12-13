@@ -1,9 +1,9 @@
 // Exercise the actual callback using local CGEvents. No events are posted to the desktop.
 #import "MouseTap.m"
 #import <IOKit/IOKitLib.h>
-static int checks;
+static int checks, failures;
 static void verify(BOOL passed, NSString *name) {
-    if (!passed) { NSLog(@"FAIL %@", name); exit(1); }
+    if (!passed) { NSLog(@"FAIL %@", name); failures++; return; }
     checks++;
 }
 
@@ -72,7 +72,7 @@ int main(void) {
             CFRelease(smooth);
         }
         CFRelease(wheel);
-        printf("Passed %d scroll checks\n",checks);
+        printf("scroll — %d passed, %d failed\n", checks, failures);
     }
-    return 0;
+    return failures ? 1 : 0;
 }
