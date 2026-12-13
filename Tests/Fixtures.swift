@@ -24,10 +24,15 @@ func source(_ changes: [String: Any] = [:]) -> BatteryStatus? {
 }
 
 @MainActor extension Checks {
-    func withMonitor(_ body: (Monitor) throws -> Void) throws {
+    func withMonitor(manual: Bool = false, _ body: (Monitor) throws -> Void) throws {
         try withStore { store in
-            let model = Monitor(store: store, tap: FakeTap(), fan: FanClient(service: FakeRegistration()),
-                                loginService: FakeRegistration())
+            let service = FakeRegistration()
+            if manual { service.status = .enabled }
+            let fan = FanClient(service: service, makeConnection: {
+                preconditionFailure("A preview must never connect to the installed fan service")
+            })
+            let model = Monitor(store: store, tap: FakeTap(), fan: fan,
+                                loginItem: LoginItem(service: FakeRegistration()))
             defer { model.finish() }
             try body(model)
         }

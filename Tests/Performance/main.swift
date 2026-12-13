@@ -267,7 +267,7 @@ actor CadenceReader {
 
 @MainActor final class Cadence: NSObject, NSApplicationDelegate {
     let workload = CadenceReader()
-    let model = Monitor(fan: FanClient(service: InertService()), loginService: InertService())
+    let model = Monitor(fan: FanClient(service: InertService()), loginItem: LoginItem(service: InertService()))
     let modes = variants.filter { !$0.skipMissing || $0.backend == .current }
     var trials: [Trial] = []
     var index = -5

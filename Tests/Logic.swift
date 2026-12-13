@@ -80,6 +80,27 @@ import IOKit.ps
             motion.change(to:0, at:0.5)
             check(motion.turns(at:100) == 0.75, "stationary fan")
         }
+        run("login approval") {
+            let loginService = FakeRegistration()
+            var loginPrompts = 0
+            let item = LoginItem(service: loginService, openSettings: { loginPrompts += 1 })
+            item.refresh()
+            check(!item.enabled && item.status == .notRegistered, "login starts off")
+            item.setEnabled(true)
+            check(item.status == .requiresApproval && loginPrompts == 1, "login is awaiting approval")
+            item.setEnabled(true)
+            check(loginService.registrations == 1 && loginPrompts == 2, "approval opens settings without reregistering")
+            item.setEnabled(false)
+            check(loginService.status == .notRegistered && !item.enabled, "remove a pending login item")
+            loginService.status = .enabled
+            item.refresh()
+            check(item.enabled && item.status == .enabled, "reflect approval in system settings")
+            loginService.status = .requiresApproval
+            item.refresh()
+            check(item.status == .requiresApproval && loginPrompts == 2, "revoked approval is visible without prompting")
+            loginService.status = .notRegistered
+            item.refresh()
+        }
         run("approval") {
             let service = FakeRegistration()
             var prompts = 0

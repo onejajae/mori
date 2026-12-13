@@ -1,5 +1,6 @@
 import AppKit
 import Combine
+import Observation
 
 protocol ScrollTap: AnyObject {
     var wheelStep: Int { get set }
@@ -7,18 +8,18 @@ protocol ScrollTap: AnyObject {
 }
 extension MouseTap: ScrollTap {}
 
-@MainActor final class ScrollEngine: NSObject, ObservableObject {
-    @Published var running = false
-    @Published var conflict = false
-    @Published var trusted = false
+@MainActor @Observable final class ScrollEngine: NSObject {
+    var running = false
+    var conflict = false
+    var trusted = false
     // Zero uses macOS acceleration. All discrete wheels share this value.
-    @Published var wheelStep: Int {
+    var wheelStep: Int {
         didSet {
             tap.wheelStep = wheelStep
             store.set(wheelStep, forKey: "wheelStep")
         }
     }
-    @Published var enabled: Bool {
+    var enabled: Bool {
         didSet {
             guard oldValue != enabled else { return }
             store.set(enabled, forKey: "reverseEnabled")
@@ -28,8 +29,8 @@ extension MouseTap: ScrollTap {}
     private let tap: ScrollTap
     private let store: UserDefaults
     private static let other = "com.pilotmoon.scroll-reverser"
-    private var applications: AnyCancellable?
-    private var lastAccessCheck = -Double.infinity
+    @ObservationIgnored private var applications: AnyCancellable?
+    @ObservationIgnored private var lastAccessCheck = -Double.infinity
 
     init(store: UserDefaults = .standard, tap: ScrollTap = MouseTap()) {
         self.store = store

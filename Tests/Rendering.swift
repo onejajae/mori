@@ -15,7 +15,7 @@ import IOKit.ps
             }
             for diameter: CGFloat in [35, 52] {
                 for value: Double? in [nil, 0, 100] {
-                    let ring = NSHostingView(rootView: UsageGauge(label: "CPU", load: value, tint: mint, diameter: diameter))
+                    let ring = NSHostingView(rootView: UsageGauge(label: "CPU", load: value, tint: Palette.mint, diameter: diameter))
                     check(ring.fittingSize == CGSize(width: diameter, height: diameter), "system ring fits sensor tile")
                 }
             }
@@ -232,37 +232,13 @@ import IOKit.ps
             statusButton.removeFromSuperview()
             check(cache.resolve(in: scan()).isEmpty && scans == 3, "discard detached buttons")
         }
-        run("login approval") {
-            try withStore { displayStore in
-                let loginService = FakeRegistration()
-                var loginPrompts = 0
-                let model = Monitor(store: displayStore, tap: FakeTap(), fan: FanClient(service: FakeRegistration()), loginService: loginService, openLoginSettings: { loginPrompts += 1 })
-                defer { model.finish() }
-                model.refreshLogin()
-                check(!model.login && model.loginStatus == .notRegistered, "login starts off")
-                model.setLogin(true)
-                check(model.loginStatus == .requiresApproval && loginPrompts == 1, "login is awaiting approval")
-                model.setLogin(true)
-                check(loginService.registrations == 1 && loginPrompts == 2, "approval opens settings without reregistering")
-                model.setLogin(false)
-                check(loginService.status == .notRegistered && !model.login, "remove a pending login item")
-                loginService.status = .enabled
-                model.refreshLogin()
-                check(model.login && model.loginStatus == .enabled, "reflect approval in system settings")
-                loginService.status = .requiresApproval
-                model.refreshLogin()
-                check(model.loginStatus == .requiresApproval && loginPrompts == 2, "revoked approval is visible without prompting")
-                loginService.status = .notRegistered
-                model.refreshLogin()
-            }
-        }
         run("persistent preferences") {
             try withStore { displayStore in
                 displayStore.set(-5, forKey: "interval")
                 displayStore.set(32, forKey: "wheelStep")
                 let tap = FakeTap()
                 let model = Monitor(store: displayStore, tap: tap, fan: FanClient(service: FakeRegistration()),
-                                    loginService: FakeRegistration())
+                                    loginItem: LoginItem(service: FakeRegistration()))
                 defer { model.finish() }
                 check(model.interval == 3 && model.scroll.wheelStep == 3, "invalid defaults use safe values")
                 model.interval = 10
@@ -308,7 +284,7 @@ import IOKit.ps
         }
         for (page,name,manual) in [(Page.home,"home",false),(.settings,"settings",false),(.home,"cpu-groups",false),(.home,"tiles-full",false),(.home,"cpu-groups-full",false),(.home,"manual",true)] {
             run("preview \(name)") {
-                try withMonitor { model in
+                try withMonitor(manual: manual) { model in
                     model.sample = sample()
                     if name == "tiles-full" || name == "cpu-groups-full" {
                         model.sample.cpu = 100
@@ -334,7 +310,7 @@ import IOKit.ps
                     view.layoutSubtreeIfNeeded()
                     RunLoop.main.run(until:Date(timeIntervalSinceNow:0.08))
                     if manual {
-                        check(model.sample.rpm == 3500 && model.fan.active == 3500, "manual preview remains isolated from live readings")
+                        check(model.sample.rpm == 3500 && model.fan.active == 3500 && model.fan.status == .enabled, "manual preview remains isolated from live readings")
                     }
                     let bitmap = try require(view.bitmapImageRepForCachingDisplay(in: frame), "preview bitmap")
                     view.cacheDisplay(in:frame,to:bitmap)

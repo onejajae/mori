@@ -1,29 +1,21 @@
 import AppKit
 import ServiceManagement
-import Combine
+import Observation
 
-protocol ServiceRegistration {
-    var status: SMAppService.Status { get }
-    func register() throws
-    func unregister() throws
-}
-
-extension SMAppService: ServiceRegistration {}
-
-@MainActor final class FanClient: ObservableObject {
-    @Published var status: SMAppService.Status = .notRegistered
-    @Published var active = 0
-    @Published var message = ""
-    @Published var busy = false
+@MainActor @Observable final class FanClient {
+    var status: SMAppService.Status = .notRegistered
+    var active = 0
+    var message = ""
+    var busy = false
     private let service: ServiceRegistration
     private let makeConnection: () -> NSXPCConnection
     private let requestApproval: () -> Void
-    private var awaitingApproval = false
-    private var connection: NSXPCConnection?
-    private var timer: Timer?
-    private var generation = UUID()
-    private var pending = false
-    private var outstanding = Set<UUID>()
+    @ObservationIgnored private var awaitingApproval = false
+    @ObservationIgnored private var connection: NSXPCConnection?
+    @ObservationIgnored private var timer: Timer?
+    @ObservationIgnored private var generation = UUID()
+    @ObservationIgnored private var pending = false
+    @ObservationIgnored private var outstanding = Set<UUID>()
 
     init(service: ServiceRegistration = SMAppService.daemon(plistName: FanContract.name + ".plist"),
          makeConnection: @escaping () -> NSXPCConnection = {

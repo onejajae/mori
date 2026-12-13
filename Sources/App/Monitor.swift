@@ -1,68 +1,6 @@
-import SwiftUI
-import ServiceManagement
+import AppKit
+import Observation
 import IOKit.ps
-
-enum Metric {
-    case cpu, gpu, fan, battery
-    var label: String {
-        switch self {
-        case .cpu: return "CPU 온도"
-        case .gpu: return "GPU 온도"
-        case .fan: return "팬 속도"
-        case .battery: return "배터리 잔량"
-        }
-    }
-    func display(_ s: Sample) -> (String, String) {
-        switch self {
-        case .cpu: return ("CPU", s.cpu.show("°"))
-        case .gpu: return ("GPU", s.gpu.show("°"))
-        case .fan: return ("FAN", s.fanPercent.show("%"))
-        case .battery: return ("BAT", s.battery.level.map { "\($0)%" } ?? "–")
-        }
-    }
-}
-
-enum MenuTemperature: String, CaseIterable {
-    case cpu, gpu
-
-    var label: String { self == .cpu ? "CPU" : "GPU" }
-    var title: String { label + " 평균" }
-    var menuScope: SensorScope { self == .cpu ? .menuCPU : .menuGPU }
-    var metric: Metric { self == .cpu ? .cpu : .gpu }
-}
-
-struct MenuConfiguration: Equatable {
-    var temperature: MenuTemperature = .cpu
-    var battery: BatteryPosition? = .right
-
-    var orderedMetrics: [Metric] {
-        let readings = [temperature.metric, .fan]
-        switch battery {
-        case .left: return [.battery] + readings
-        case .right: return readings + [.battery]
-        case nil: return readings
-        }
-    }
-}
-
-// Compare just what the two rows and optional battery icon draw. The sensor
-// name and battery status belong to the tooltip, not the image.
-struct MenuPixels: Equatable {
-    let degrees: Double?
-    let fan: Double?
-    let placement: BatteryPosition?
-    let level: Int?
-    let bolt: Battery.Bolt
-
-    init(_ sample: Sample, configuration: MenuConfiguration) {
-        let temperature = configuration.temperature == .cpu ? sample.cpu : sample.gpu
-        degrees = temperature.flatMap { $0.isFinite ? $0.rounded(.toNearestOrEven) : nil }
-        fan = sample.fanPercent?.rounded(.toNearestOrEven)
-        placement = configuration.battery
-        level = placement == nil ? nil : sample.battery.level
-        bolt = level == nil ? .none : sample.battery.bolt
-    }
-}
 
 @MainActor @Observable final class Monitor {
     let fan: FanClient
@@ -75,14 +13,10 @@ struct MenuPixels: Equatable {
     private(set) var popupVisible = false {
         didSet { menu.setPopupVisible(popupVisible) }
     }
-    private(set) var loginStatus: SMAppService.Status = .notRegistered
-    var login: Bool { loginStatus == .enabled || loginStatus == .requiresApproval }
-    var warning = ""
+    let loginItem: LoginItem
     var interval: Int {
         didSet { store.set(interval, forKey: "interval"); schedule() }
     }
-    private let loginService: ServiceRegistration
-    private let openLoginSettings: () -> Void
     @ObservationIgnored private var configuration: MenuConfiguration
     @ObservationIgnored private var pendingReset = SensorSampler.Reset.none
     @ObservationIgnored private var page: Page = .home
@@ -101,16 +35,14 @@ struct MenuPixels: Equatable {
     }
 
     init(store: UserDefaults = .standard, tap: ScrollTap = MouseTap(),
-         fan: FanClient = FanClient(), loginService: ServiceRegistration = SMAppService.mainApp,
-         openLoginSettings: @escaping () -> Void = { SMAppService.openSystemSettingsLoginItems() }) {
+         fan: FanClient = FanClient(), loginItem: LoginItem = LoginItem()) {
         self.store = store
         self.scroll = ScrollEngine(store: store, tap: tap)
         let configuration = MenuBarPreferences(store: store).configuration
         self.configuration = configuration
         self.menu = MenuBarOutput(configuration: configuration)
         self.fan = fan
-        self.loginService = loginService
-        self.openLoginSettings = openLoginSettings
+        self.loginItem = loginItem
         let saved = store.integer(forKey: "interval")
         self.interval = Self.intervals.contains(saved) ? saved : 3
     }
@@ -176,23 +108,6 @@ struct MenuPixels: Equatable {
         guard canSample, status == nil || status != batteryStatus else { return }
         batteryStatus = status
         tick()
-    }
-    func refreshLogin() {
-        loginStatus = loginService.status
-    }
-
-    func setLogin(_ enabled: Bool) {
-        do {
-            refreshLogin()
-            if enabled && !login { try loginService.register() }
-            if !enabled && login { try loginService.unregister() }
-            refreshLogin()
-            warning = ""
-            if enabled && loginStatus == .requiresApproval { openLoginSettings() }
-        } catch {
-            refreshLogin()
-            warning = error.localizedDescription
-        }
     }
 
     func configureMenu(_ next: MenuConfiguration) {
