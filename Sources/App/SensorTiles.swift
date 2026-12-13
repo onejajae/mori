@@ -5,32 +5,24 @@ struct UsageGauge: View {
     let load: Double?
     let tint: Color
     let diameter: CGFloat
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let small = diameter < 40
-        let percent = min(100, max(0, load ?? 0))
-        Gauge(value: percent, in: 0...100) { EmptyView() }
-            .gaugeStyle(.accessoryCircularCapacity)
-            .tint(tint)
-            .fixedSize()
-            // The system ring has an intrinsic diameter independent of controlSize.
-            .visualEffect { view, geometry in
-                view.scaleEffect(diameter / max(1, geometry.size.width))
-            }
+        let percent = load.flatMap { $0.isFinite ? min(100, max(0, $0)) : nil }
+        UsageRing(percent: percent, tint: tint)
             .frame(width: diameter, height: diameter)
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.28), value: percent)
+            .allowsHitTesting(false)
             .overlay {
                 HStack(alignment: .firstTextBaseline, spacing: small ? 0 : 1) {
-                    Text(load.show()).number(small ? 11 : 15.5)
-                    if load != nil { Text("%").number(small ? 8 : 9.5).foregroundStyle(Palette.dim) }
+                    Text(percent.show()).number(small ? 11 : 15.5)
+                    if percent != nil { Text("%").number(small ? 8 : 9.5).foregroundStyle(Palette.dim) }
                 }
                 .lineLimit(1).minimumScaleFactor(0.75)
                 .frame(width: diameter * 0.77)
             }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(label + " 사용률")
-            .accessibilityValue(load.show("%"))
+            .accessibilityValue(percent.show("%"))
     }
 }
 

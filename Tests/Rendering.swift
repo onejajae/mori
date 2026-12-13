@@ -50,9 +50,37 @@ import IOKit.ps
             for diameter: CGFloat in [35, 52] {
                 for value: Double? in [nil, 0, 100] {
                     let ring = NSHostingView(rootView: UsageGauge(label: "CPU", load: value, tint: Palette.mint, diameter: diameter))
-                    check(ring.fittingSize == CGSize(width: diameter, height: diameter), "system ring fits sensor tile")
+                    check(ring.fittingSize == CGSize(width: diameter, height: diameter), "usage ring fits sensor tile")
                 }
             }
+        }
+        run("usage ring geometry and animation") {
+            let view = UsageRing.RingView(frame: CGRect(x: 0, y: 0, width: 52, height: 52))
+            let window = NSWindow(contentRect: view.frame, styleMask: .borderless, backing: .buffered, defer: false)
+            window.contentView = view
+            view.layoutSubtreeIfNeeded()
+            let layers = view.layer?.sublayers?.compactMap { $0 as? CAShapeLayer } ?? []
+            let track = try require(layers.first, "track layer")
+            let arc = try require(layers.last, "progress layer")
+            check(layers.count == 2 && track !== arc, "separate track and arc")
+            let color = NSColor.systemBlue.cgColor
+            view.update(fraction: 0.32, color: color, animated: true)
+            check(arc.strokeEnd == 0.32 && arc.animation(forKey: "strokeEnd") == nil, "initial sample is immediate")
+            check(track.path == arc.path && arc.lineWidth == 5 && arc.lineCap == .round, "52pt round gauge")
+            view.update(fraction: 0.8, color: color, animated: true)
+            let animation = try require(arc.animation(forKey: "strokeEnd") as? CABasicAnimation, "arc transition")
+            check(animation.duration == 0.28 && arc.strokeEnd == 0.8, "keep the existing transition duration")
+            view.update(fraction: 0.8, color: color, animated: false)
+            check(arc.animation(forKey: "strokeEnd") == nil, "reduce motion stops an active transition")
+            view.update(fraction: 1, color: NSColor.systemMint.cgColor, animated: false)
+            check(arc.strokeEnd == 1 && arc.strokeColor != color, "full circle and changed tint")
+            view.update(fraction: nil, color: color, animated: true)
+            check(arc.strokeEnd == 0 && arc.animation(forKey: "strokeEnd") == nil, "clear unavailable data")
+            view.update(fraction: 0.5, color: color, animated: true)
+            check(arc.animation(forKey: "strokeEnd") == nil, "no transition from a missing reading")
+            window.setContentSize(CGSize(width: 35, height: 35))
+            view.layoutSubtreeIfNeeded()
+            check(abs(arc.lineWidth - 35 * 5.0 / 52) < 0.001, "scale the line with the split CPU gauge")
         }
         run("menu image updates") {
             let paused = try require(source(), "paused battery")
