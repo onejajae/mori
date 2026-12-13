@@ -272,7 +272,7 @@ private struct MenuBarSettings: View {
             }
             Divider()
             SettingsRow(title: "배터리 표시") {
-                NativeSegments(labels: placements.map { $0?.rawValue ?? "끔" }, size: .small,
+                NativeSegments(labels: placements.map { $0?.label ?? "끔" }, size: .small,
                                selected: placements.firstIndex(of: preferences.batteryPlacement), name: "배터리 표시") {
                     preferences.batteryPlacement = placements[$0]
                 }.frame(width: 180, height: 20)

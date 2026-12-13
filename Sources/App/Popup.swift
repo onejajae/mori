@@ -17,6 +17,12 @@ struct PopupHeight: PreferenceKey {
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
 }
 
+enum BatteryPosition: String, CaseIterable {
+    case left, right
+
+    var label: String { self == .left ? "왼쪽" : "오른쪽" }
+}
+
 // Both the menu bar label and settings observe the same defaults directly.
 struct MenuBarPreferences: DynamicProperty {
     @AppStorage var menuTemperature: MenuTemperature
@@ -26,6 +32,12 @@ struct MenuBarPreferences: DynamicProperty {
     init(store: UserDefaults = .standard) {
         if store.string(forKey: "menuTemperature") == "higher" {
             store.set(MenuTemperature.cpu.rawValue, forKey: "menuTemperature")
+        }
+        // Match the original stored strings even if the current labels change.
+        switch store.string(forKey: "batteryPosition") {
+        case "왼쪽": store.set(BatteryPosition.left.rawValue, forKey: "batteryPosition")
+        case "오른쪽": store.set(BatteryPosition.right.rawValue, forKey: "batteryPosition")
+        default: break
         }
         // Older versions stored battery visibility in the list of visible metrics.
         let legacyVisibility = store.stringArray(forKey: "metrics")?.contains("battery") ?? true

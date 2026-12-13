@@ -1,11 +1,6 @@
 import AppKit
 import CoreText
 
-enum BatteryPosition: String, CaseIterable {
-    case left = "왼쪽"
-    case right = "오른쪽"
-}
-
 enum StatusArt {
     // Measured on the supplied 2× menu bar: 46 × 24 pixels plus gap and terminal.
     static let batterySize = NSSize(width: 26, height: 12)

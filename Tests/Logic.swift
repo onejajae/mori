@@ -233,6 +233,20 @@ import IOKit.ps
                 check(displayStore.string(forKey:"menuTemperature") == "gpu", "GPU selection saved")
             }
         }
+        for (old, side, key) in [("왼쪽", BatteryPosition.left, "left"), ("오른쪽", .right, "right")] {
+            run("battery migration " + key) {
+                try withStore { store in
+                    store.set(old, forKey: "batteryPosition")
+                    store.set(false, forKey: "showBattery")
+                    let first = MenuBarPreferences(store: store)
+                    check(first.batteryPlacement == nil && first.batteryPosition == side, "keep a hidden position")
+                    check(store.string(forKey: "batteryPosition") == key, "persist a stable identifier")
+                    first.showBattery = true
+                    check(MenuBarPreferences(store: store).batteryPlacement == side, "read the migrated position")
+                    check(side.label == old, "retain the Korean option label")
+                }
+            }
+        }
         run("temperature selection") {
             var fixture = Sample()
             fixture.gpu = 78
