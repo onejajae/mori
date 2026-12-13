@@ -150,10 +150,8 @@ extension Float {
     }
 }
 
-public class SMC {
-    public static let shared = SMC()
+public final class SMC {
     private var conn: io_connect_t = 0
-    private var _fanModeKeyIsLower: Bool?
     private let keyInfoLock = NSLock()
     private var keyInfoCache: [UInt32: SMCKeyData_t.keyInfo_t] = [:]
     

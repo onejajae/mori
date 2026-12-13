@@ -3,10 +3,10 @@
 import Foundation
 import ServiceManagement
 
-enum LiveFanCheck {
+@MainActor enum LiveFanCheck {
     static func run(checkMotion: Bool = false) -> Int32 {
         let client = FanClient()
-        let smc = SMC.shared
+        let smc = SMC()
         let s = Reader().read()
         let temps = Hardware.temperatures(Hardware.cpuKeys + Hardware.gpuKeys, read: smc.getValue)
         print("daemon status", client.status.rawValue, "peak", temps.max() ?? -1, "rpm", s.rpm ?? -1)

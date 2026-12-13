@@ -5,8 +5,8 @@ import Foundation
         run("XPC round trip") {
             try withStore { store in
                 let device = FakeFanDevice()
-                let controller = Controller(device: device, preferences: store)
-                controller.queue.sync { controller.start() }
+                let controller = Controller(device: device, preferences: store, time: { device.time })
+                controller.start()
                 let listener = NSXPCListener.anonymous()
                 let delegate = Listener(controller: controller)
                 listener.delegate = delegate
@@ -19,11 +19,11 @@ import Foundation
                 defer {
                     client.stop()
                     listener.invalidate()
-                    controller.queue.sync { _ = controller.restore() }
+                    controller.restore()
                     withExtendedLifetime(delegate) {}
                 }
 
-                func apply(_ target: Int) {
+                @MainActor func apply(_ target: Int) {
                     client.apply(target)
                     let end = ProcessInfo.processInfo.systemUptime + 2
                     while client.busy && ProcessInfo.processInfo.systemUptime < end {
@@ -35,8 +35,18 @@ import Foundation
                 apply(3200)
                 check(client.active == 3200 && client.message.isEmpty, "enter manual mode through XPC")
                 apply(0)
-                check(client.active == 0 && controller.queue.sync { device.readings["F0md"] == 0 }, "release through XPC")
-                controller.queue.sync { device.failTarget = true }
+                check(client.active == 0 && device.readings["F0md"] == 0, "release through XPC")
+                apply(3100)
+                device.time += FanContract.leaseDuration
+                client.renewLease()
+                let deadline = ProcessInfo.processInfo.systemUptime + 2
+                while client.active != 0 && ProcessInfo.processInfo.systemUptime < deadline {
+                    RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01))
+                }
+                check(client.active == 0 && !client.message.isEmpty && device.readings["F0md"] == 0,
+                      "reject an expired heartbeat through XPC")
+
+                device.failTarget = true
                 apply(3400)
                 check(client.active == 0 && client.message.contains("F0Tg") && client.message.contains("자동 모드"),
                       "typed failure and underlying diagnostic reach the client")

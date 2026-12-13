@@ -21,7 +21,7 @@ import IOKit.ps
             print(Hardware.model, "CPU",s.cpu.show("°"),"E",s.cpuUsage.efficiency.show("%"),"S",s.cpuUsage.superCore.show("%"),"GPU",s.gpu.show("°"),s.gpuLoad.show("%"),"FAN",s.rpm.show("rpm"),s.modeText,"RAM",s.used.show(" GB",digits:1),"PWR",s.system.show(" W",digits:1),"BAT",s.battery.watts.show(" W",digits:1))
             if Hardware.supportsFanControl(Hardware.model) {
                 check(BatteryStatus.current() != nil && s.battery.level != nil, "IOPowerSources internal battery")
-                check(SMC.shared.compatibleFanKeys(), "M5 fan key types")
+                check(SMC().compatibleFanKeys(), "M5 fan key types")
                 check(s.cpu != nil && s.gpu != nil && s.cpuUsage.total != nil && s.cpuUsage.efficiency != nil && s.cpuUsage.superCore != nil && s.gpuLoad != nil, "live temperatures and utilization")
                 check(s.rpm != nil && s.high != nil && s.low != nil && s.mode != nil, "live fan")
                 check(s.system != nil && s.battery.watts != nil && s.used != nil, "live power and memory")
@@ -71,14 +71,14 @@ import IOKit.ps
                 check(!model.popupVisible && model.scope == .menuGPU, "dismissal restores selected sensors")
                 model.configureMenu(MenuConfiguration())
                 waitUntil { model.menu.configuration.temperature == .cpu }
-                model.setScreensAsleep(true)
+                model.setSleep(.display, asleep: true)
                 let beforeSleep = model.menu.sample
                 model.powerSourceChanged(beforeSleep.battery.bolt == .filled ? unplugged : charged)
                 model.tick()
                 RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.12))
                 check(MenuPixels(model.menu.sample, configuration: MenuConfiguration()) == MenuPixels(beforeSleep, configuration: MenuConfiguration()), "screen sleep suspends sensor reads")
                 model.configureMenu(MenuConfiguration(temperature: .gpu))
-                model.setScreensAsleep(false)
+                model.setSleep(.display, asleep: false)
                 waitUntil { model.menu.configuration.temperature == .gpu }
                 check(model.menu.configuration.temperature == .gpu, "wake refreshes the menu")
             }

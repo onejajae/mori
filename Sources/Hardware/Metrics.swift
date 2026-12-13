@@ -220,6 +220,8 @@ struct DisplaySensors {
 }
 
 final class Reader {
+    private let smc = SMC()
+    private let pageSize = Double(getpagesize())
     private var display = DisplaySensors()
     private var previous: [CPUTicks] = []
     private let groups = CPUUsage.groups()
@@ -276,7 +278,7 @@ final class Reader {
         guard rc == KERN_SUCCESS else { return nil }
         let pages = Double(vm.internal_page_count) + Double(vm.wire_count)
                   + Double(vm.compressor_page_count) - Double(vm.purgeable_count)
-        return max(0, pages) * Double(vm_kernel_page_size) / 1_073_741_824
+        return max(0, pages) * pageSize / 1_073_741_824
     }
 
     private func properties(_ name: String, _ keys: [String]) -> [String: Any] {
@@ -291,7 +293,6 @@ final class Reader {
     }
 
     func read(status: BatteryStatus? = BatteryStatus.current(), scope: SensorScope = .overview) -> Sample {
-        let smc = SMC.shared
         var s = display.sample(scope: scope, now: ProcessInfo.processInfo.systemUptime, read: smc.sensorReading)
         let fallbackKeys = ["CurrentCapacity", "ExternalConnected", "IsCharging"]
         guard scope == .overview else {

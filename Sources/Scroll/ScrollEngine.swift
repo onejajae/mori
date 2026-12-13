@@ -7,7 +7,7 @@ protocol ScrollTap: AnyObject {
 }
 extension MouseTap: ScrollTap {}
 
-final class ScrollEngine: NSObject, ObservableObject {
+@MainActor final class ScrollEngine: NSObject, ObservableObject {
     @Published var running = false
     @Published var conflict = false
     @Published var trusted = false
@@ -84,8 +84,7 @@ final class ScrollEngine: NSObject, ObservableObject {
         if running != tap.isActive { running = tap.isActive }
     }
     func requestAccess() {
-        let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true]
-        _ = AXIsProcessTrustedWithOptions(options as CFDictionary)
+        MoriRequestAccessibilityAccess()
         if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
             NSWorkspace.shared.open(url)
         }

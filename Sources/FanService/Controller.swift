@@ -1,12 +1,9 @@
 import Foundation
 import Darwin
 
-// All hardware access is serialized. The UI never writes an SMC key.
-final class Controller: @unchecked Sendable {
-    #if FAN_SERVICE
-    static let shared = Controller(device: SMC.shared)
-    #endif
-    let queue = DispatchQueue(label: "Mori.Fan.Controller")
+// The daemon has its own main queue. Serialize sensor access, XPC requests,
+// disconnects, the watchdog and SIGTERM there, independently of the UI process.
+@MainActor final class Controller {
     private let timer: DispatchSourceTimer
     private let smc: FanDevice
     private var lease = Lease()
@@ -21,7 +18,7 @@ final class Controller: @unchecked Sendable {
         self.smc = device
         self.preferences = preferences
         self.time = time
-        timer = DispatchSource.makeTimerSource(queue: queue)
+        timer = DispatchSource.makeTimerSource(queue: .main)
         timer.setEventHandler { [weak self] in self?.check() }
         timer.schedule(deadline: .distantFuture)
     }

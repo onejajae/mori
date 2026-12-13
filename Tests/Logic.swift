@@ -153,6 +153,23 @@ import IOKit.ps
             check(SensorTile(kind: .cpu, sample: memorySample, showsCoreGroups: true).caption == nil, "split CPU has no temperature")
             check(SensorTile(kind: .gpu, sample: memorySample).caption == memorySample.gpu.celsiusText, "GPU temperature below gauge")
         }
+        for first in [SamplingState.Sleep.display, .system] {
+            run("overlapping sleep and wake") {
+                let second: SamplingState.Sleep = first == .system ? .display : .system
+                var state = SamplingState.running
+                state.set(first, asleep: true)
+                state.set(second, asleep: true)
+                state.set(first, asleep: false)
+                state.set(first, asleep: false)
+                check(state == .paused([second]), "a partial or duplicate wake does not resume sampling")
+                state.set(second, asleep: false)
+                check(state == .running, "resume after the last wake")
+                state = .finished
+                state.set(first, asleep: true)
+                state.set(first, asleep: false)
+                check(state == .finished, "finish is terminal")
+            }
+        }
         run("display sensor cache") {
             var display = DisplaySensors()
             var missing = Set(["Tp08", "Tg0U"])

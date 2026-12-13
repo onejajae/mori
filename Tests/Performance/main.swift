@@ -20,7 +20,7 @@ func openSMC() -> io_connect_t {
     return conn
 }
 
-func probe(_ name: String, conn: io_connect_t) -> BenchKey {
+func probe(_ name: String, conn: io_connect_t, smc: SMC) -> BenchKey {
     var input = Packet(), output = Packet(), n = MemoryLayout<Packet>.stride
     input.key = FourCharCode(fromString: name)
     input.data8 = SMCKeys.readKeyInfo.rawValue
@@ -32,7 +32,7 @@ func probe(_ name: String, conn: io_connect_t) -> BenchKey {
     }
     precondition(output.result == 0 && output.keyInfo.dataSize == 4 && output.keyInfo.dataType.toString() == "flt ",
                  "This benchmark only handles 4-byte float sensors")
-    guard let value = SMC.shared.getValue(name) else { fatalError("No value for \(name)") }
+    guard let value = smc.getValue(name) else { fatalError("No value for \(name)") }
     return BenchKey(key: input.key, size: 4, replay: Float(value))
 }
 
@@ -110,7 +110,8 @@ final class Workload {
 
     init() {
         let connection = conn
-        let keys = (Hardware.cpuKeys + fanKeys).map { probe($0, conn: connection) }
+        let smc = SMC()
+        let keys = (Hardware.cpuKeys + fanKeys).map { probe($0, conn: connection, smc: smc) }
         all = keys
         known = keys.filter { $0.size != 0 }
         names = zip(Hardware.cpuKeys,keys).compactMap { $0.1.size != 0 ? $0.0 : nil }
@@ -258,25 +259,30 @@ struct Trial {
     var temperature = 0.0
 }
 
-final class Cadence: NSObject, NSApplicationDelegate {
-    let workload = Workload()
+actor CadenceReader {
+    private let workload = Workload()
+    func check() { workload.check() }
+    func read(_ mode: Variant) -> Sample { workload.read(mode) }
+}
+
+@MainActor final class Cadence: NSObject, NSApplicationDelegate {
+    let workload = CadenceReader()
     let model = Monitor(fan: FanClient(service: InertService()), loginService: InertService())
-    let queue = DispatchQueue(label:"Mori.Bench",qos:.utility)
     let modes = variants.filter { !$0.skipMissing || $0.backend == .current }
     var trials: [Trial] = []
     var index = -5
     var timer: Timer?
 
-    override init() {
-        super.init()
-        model.finish() // Only the benchmark schedules reads.
-    }
     func applicationDidFinishLaunching(_ notification: Notification) {
-        workload.check()
-        let t = Timer(timeInterval: 1, repeats: true) { [weak self] _ in self?.tick() }
-        t.tolerance = 0.15
-        timer = t
-        RunLoop.main.add(t, forMode: .common)
+        Task { [self] in
+            await workload.check()
+            let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated { self?.tick() }
+            }
+            timer.tolerance = 0.15
+            self.timer = timer
+            RunLoop.main.add(timer, forMode: .common)
+        }
     }
 
     func tick() {
@@ -301,16 +307,14 @@ final class Cadence: NSObject, NSApplicationDelegate {
             precondition(trials.isEmpty || trials.last!.end != nil)
             trials.append(Trial(mode:mode,start:now))
         }
-        queue.async { [self] in
-            let sample=workload.read(mode)
-            DispatchQueue.main.async { [self] in
-                let end = Stamp()
-                let updated = model.menu.update(sample, configuration: MenuConfiguration())
-                if step >= 0 {
-                    trials[step].end=end
-                    trials[step].updated=updated
-                    trials[step].temperature=sample.cpu!
-                }
+        Task(priority: .utility) {
+            let sample = await workload.read(mode)
+            let end = Stamp()
+            let updated = model.menu.update(sample, configuration: MenuConfiguration())
+            if step >= 0 {
+                trials[step].end = end
+                trials[step].updated = updated
+                trials[step].temperature = sample.cpu!
             }
         }
     }

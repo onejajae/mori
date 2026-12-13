@@ -2,8 +2,9 @@ import Foundation
 
 enum Hardware {
     static let model: String = {
-        var buf = [CChar](repeating: 0, count: 128), size = buf.count
-        return sysctlbyname("hw.model", &buf, &size, nil, 0) == 0 ? String(cString: buf) : ""
+        var buf = [UInt8](repeating: 0, count: 128), size = buf.count
+        guard sysctlbyname("hw.model", &buf, &size, nil, 0) == 0 else { return "" }
+        return String(decoding: buf.prefix { $0 != 0 }, as: UTF8.self)
     }()
 
     // Fan writes have only been verified on the single-fan 14-inch M5.

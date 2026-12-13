@@ -10,7 +10,7 @@ protocol ServiceRegistration {
 
 extension SMAppService: ServiceRegistration {}
 
-final class FanClient: ObservableObject, @unchecked Sendable {
+@MainActor final class FanClient: ObservableObject {
     @Published var status: SMAppService.Status = .notRegistered
     @Published var active = 0
     @Published var message = ""
@@ -116,17 +116,24 @@ final class FanClient: ObservableObject, @unchecked Sendable {
         busy = true
         send(value)
     }
+    func renewLease() {
+        guard active > 0, !busy, !pending else { return }
+        pending = true
+        send(nil)
+    }
+
     private func send(_ value: Int?) {
         let id = generation
         let token = UUID()
         outstanding.insert(token)
         let c = open()
         let proxy = c.remoteObjectProxyWithErrorHandler { [weak self] error in
-            DispatchQueue.main.async { self?.fail(error.localizedDescription, id) }
+            let message = error.localizedDescription
+            DispatchQueue.main.async { [weak self] in self?.fail(message, id) }
         }
         guard let proxy = proxy as? FanProtocol else { fail("헬퍼에 연결할 수 없습니다.", id); return }
         let reply: FanCallback = { [weak self] code, detail in
-            DispatchQueue.main.async {
+            DispatchQueue.main.async { [weak self] in
                 guard let self, self.generation == id, self.outstanding.remove(token) != nil else { return }
                 let response = FanReply(rawCode: code, detail: detail)
                 if let error = response.errorMessage { self.fail(error, id); return }
@@ -136,9 +143,7 @@ final class FanClient: ObservableObject, @unchecked Sendable {
                 self.busy = false
                 self.timer?.invalidate()
                 self.timer = Timer(timeInterval: FanContract.heartbeatInterval, repeats: true) { [weak self] _ in
-                    guard let self, !self.busy, !self.pending else { return }
-                    self.pending = true
-                    self.send(nil)
+                    MainActor.assumeIsolated { self?.renewLease() }
                 }
                 if let timer = self.timer { RunLoop.main.add(timer, forMode: .common) }
             }

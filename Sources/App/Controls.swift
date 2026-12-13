@@ -12,7 +12,7 @@ struct NativeSegments: NSViewRepresentable {
     var enabled = true
     let select: (Int) -> Void
 
-    final class Target: NSObject {
+    @MainActor final class Target: NSObject {
         var action: (Int) -> Void
         init(_ action: @escaping (Int) -> Void) { self.action = action }
         @objc func change(_ sender: NSSegmentedControl) {
@@ -387,7 +387,7 @@ struct SettingsView: View {
                                 Button("승인 대기 · 설정 열기") { model.setLogin(true) }
                                     .help("시스템 설정에서 Mori의 로그인 항목을 허용하세요")
                             }
-                            Toggle("로그인 시 시작", isOn: Binding(get: { model.login }, set: model.setLogin))
+                            Toggle("로그인 시 시작", isOn: Binding(get: { model.login }, set: { model.setLogin($0) }))
                                 .labelsHidden()
                         }
                         if !model.warning.isEmpty {

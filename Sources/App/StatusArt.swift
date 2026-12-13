@@ -1,7 +1,7 @@
 import AppKit
 import CoreText
 
-enum StatusArt {
+@MainActor enum StatusArt {
     // Measured on the supplied 2× menu bar: 46 × 24 pixels plus gap and terminal.
     static let batterySize = NSSize(width: 26, height: 12)
     static let bodyWidth: CGFloat = 23

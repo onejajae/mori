@@ -64,7 +64,7 @@ struct MenuPixels: Equatable {
     }
 }
 
-@Observable final class Monitor {
+@MainActor @Observable final class Monitor {
     let fan: FanClient
     let store: UserDefaults
     let scroll: ScrollEngine
@@ -84,20 +84,17 @@ struct MenuPixels: Equatable {
     private let loginService: ServiceRegistration
     private let openLoginSettings: () -> Void
     @ObservationIgnored private var configuration: MenuConfiguration
-    @ObservationIgnored private var needsSensorReset = false
+    @ObservationIgnored private var pendingReset = SensorSampler.Reset.none
     @ObservationIgnored private var page: Page = .home
     @ObservationIgnored private var timer: Timer?
-    private let queue = DispatchQueue(label: "Mori.Measure", qos: .utility)
-    @ObservationIgnored private lazy var reader = Reader()
-    @ObservationIgnored private var reading = false
-    @ObservationIgnored private var sleeping = false
-    @ObservationIgnored private var screensAsleep = false
-    @ObservationIgnored private var stopped = false
+    private let sampler = SensorSampler()
+    @ObservationIgnored private var readTask: Task<Void, Never>?
+    @ObservationIgnored private var state = SamplingState.idle
     @ObservationIgnored private var powerEvents: CFRunLoopSource?
     @ObservationIgnored private var batteryStatus: BatteryStatus?
     @ObservationIgnored private var observers: [NSObjectProtocol] = []
 
-    private var canSample: Bool { !observers.isEmpty && !stopped && !sleeping && !screensAsleep }
+    private var canSample: Bool { state == .running }
 
     var scope: SensorScope {
         popupVisible && page == .home ? .overview : configuration.temperature.menuScope
@@ -121,30 +118,23 @@ struct MenuPixels: Equatable {
     static let intervals = [1, 2, 3, 5, 10]
 
     func start() {
-        guard !stopped, observers.isEmpty else { return }
+        guard state == .idle else { return }
+        state = .running
         let nc = NSWorkspace.shared.notificationCenter
-        observers.append(nc.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
-            self?.sleeping = true
-            self?.timer?.invalidate()
-            self?.fan.stop()
-            self?.resetUsage()
-        })
-        observers.append(nc.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
-            guard let self else { return }
-            sleeping = false
-            resumeMonitoring()
-        })
-        observers.append(nc.addObserver(forName: NSWorkspace.screensDidSleepNotification, object: nil, queue: .main) { [weak self] _ in
-            self?.setScreensAsleep(true)
-        })
-        observers.append(nc.addObserver(forName: NSWorkspace.screensDidWakeNotification, object: nil, queue: .main) { [weak self] _ in
-            self?.setScreensAsleep(false)
-        })
+        func observe(_ name: Notification.Name, _ reason: SamplingState.Sleep, asleep: Bool) {
+            observers.append(nc.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.setSleep(reason, asleep: asleep) }
+            })
+        }
+        observe(NSWorkspace.willSleepNotification, .system, asleep: true)
+        observe(NSWorkspace.didWakeNotification, .system, asleep: false)
+        observe(NSWorkspace.screensDidSleepNotification, .display, asleep: true)
+        observe(NSWorkspace.screensDidWakeNotification, .display, asleep: false)
         // Keep the callback on the main run loop, including while the user tracks a menu.
         powerEvents = IOPSNotificationCreateRunLoopSource({ context in
             guard let context else { return }
             let monitor = Unmanaged<Monitor>.fromOpaque(context).takeUnretainedValue()
-            monitor.powerSourceChanged(BatteryStatus.current())
+            MainActor.assumeIsolated { monitor.powerSourceChanged(BatteryStatus.current()) }
         }, Unmanaged.passUnretained(self).toOpaque())?.takeRetainedValue()
         if let powerEvents {
             CFRunLoopAddSource(CFRunLoopGetMain(), powerEvents, .commonModes)
@@ -152,35 +142,38 @@ struct MenuPixels: Equatable {
         }
         schedule()
     }
-    deinit {
+    isolated deinit {
+        stopObserving()
+    }
+
+    private func stopObserving() {
         if let powerEvents { CFRunLoopSourceInvalidate(powerEvents) }
+        powerEvents = nil
         for observer in observers { NSWorkspace.shared.notificationCenter.removeObserver(observer) }
+        observers.removeAll()
+        timer?.invalidate()
+        timer = nil
     }
 
-    func setScreensAsleep(_ asleep: Bool) {
-        guard screensAsleep != asleep else { return }
-        screensAsleep = asleep
+    func setSleep(_ reason: SamplingState.Sleep, asleep: Bool) {
+        let previous = state
+        state.set(reason, asleep: asleep)
+        guard state != previous else { return }
         if asleep {
-            // Display sleep pauses sampling only. Manual fan leases and the
-            // helper's thermal watchdog must continue while the Mac is awake.
             timer?.invalidate()
-            resetUsage()
-        } else {
-            resumeMonitoring()
+            // Display sleep alone never releases a manual fan lease.
+            if reason == .system { fan.stop() }
+        } else if canSample {
+            pendingReset = .all
+            scroll.reconcile()
+            if powerEvents != nil { batteryStatus = BatteryStatus.current() }
+            schedule()
         }
-    }
-
-    private func resumeMonitoring() {
-        guard canSample else { return }
-        needsSensorReset = true
-        scroll.reconcile()
-        if powerEvents != nil { batteryStatus = BatteryStatus.current() }
-        schedule()
     }
 
     func powerSourceChanged(_ status: BatteryStatus?) {
         // Ignore time-remaining changes. A missing snapshot needs a registry read.
-        guard !stopped, status == nil || status != batteryStatus else { return }
+        guard canSample, status == nil || status != batteryStatus else { return }
         batteryStatus = status
         tick()
     }
@@ -236,53 +229,50 @@ struct MenuPixels: Equatable {
     }
 
     private func resetUsage() {
-        queue.async { [self] in reader.resetCPUUsage() }
+        if pendingReset == .none { pendingReset = .usage }
     }
 
     func schedule() {
         timer?.invalidate()
         guard canSample else { return }
         tick()
-        let t = Timer(timeInterval: Double(interval), repeats: true) { [weak self] _ in self?.tick() }
+        let t = Timer(timeInterval: Double(interval), repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.tick() }
+        }
         t.tolerance = 0.15
         RunLoop.main.add(t, forMode: .common)
         timer = t
     }
     func tick(allowBaselineRetry: Bool = true) {
-        guard canSample, !reading else { return }
-        reading = true
+        guard canSample, readTask == nil else { return }
         scroll.checkAccessIfNeeded()
         let status = batteryStatus
         let request = scope
-        let reset = needsSensorReset
-        needsSensorReset = false
-        queue.async { [self] in
-            if reset { reader.resetDisplaySensors() }
-            // Fall back to polling if notification registration or the initial read failed.
-            let result = reader.read(status: status ?? BatteryStatus.current(), scope: request)
-            DispatchQueue.main.async { [self] in
-                reading = false
-                guard canSample else { return }
-                // A wake, power event or source change can supersede a read in flight.
-                guard !needsSensorReset, batteryStatus == status, request == scope else { tick(); return }
-                menu.update(result, configuration: configuration)
-                guard request == .overview else { return }
-                sample = result
-                // CPU utilization needs two snapshots. Don't wait up to 10s after opening.
-                if allowBaselineRetry && result.cpuUsage.total == nil {
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
-                        guard let self, self.scope == .overview, self.sample.cpuUsage.total == nil else { return }
-                        self.tick(allowBaselineRetry: false)
-                    }
+        let reset = pendingReset
+        pendingReset = .none
+        readTask = Task(priority: .utility) { [weak self, sampler] in
+            let result = await sampler.read(status: status, scope: request, reset: reset)
+            guard let self else { return }
+            readTask = nil
+            guard canSample else { return }
+            // A wake, power event or source change can supersede a read in flight.
+            guard pendingReset == .none, batteryStatus == status, request == scope else { tick(); return }
+            menu.update(result, configuration: configuration)
+            guard request == .overview else { return }
+            sample = result
+            // CPU utilization needs two snapshots. Don't wait up to 10s after opening.
+            if allowBaselineRetry && result.cpuUsage.total == nil {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+                    guard let self, self.scope == .overview, self.sample.cpuUsage.total == nil else { return }
+                    self.tick(allowBaselineRetry: false)
                 }
             }
         }
     }
+
     func finish() {
-        stopped = true
-        if let powerEvents { CFRunLoopSourceInvalidate(powerEvents) }
-        powerEvents = nil
-        timer?.invalidate()
+        state = .finished
+        stopObserving()
         fan.stop()
         scroll.stop()
     }

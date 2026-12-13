@@ -61,7 +61,7 @@ struct MenuBarPreferences: DynamicProperty {
 
 // MenuBarExtra can recreate buttons when screens or Spaces change. Do not
 // retain their windows or walk the popup's view tree on every sensor update.
-final class StatusButtonCache {
+@MainActor final class StatusButtonCache {
     private let buttons = NSHashTable<NSStatusBarButton>.weakObjects()
 
     func invalidate() { buttons.removeAllObjects() }
@@ -77,7 +77,7 @@ final class StatusButtonCache {
 
 // Only an image change invalidates the SwiftUI menu label. AppKit receives
 // tooltip and VoiceOver changes independently on the main queue.
-@Observable final class MenuBarOutput {
+@MainActor @Observable final class MenuBarOutput {
     private let buttons = StatusButtonCache()
     @ObservationIgnored private(set) var sample: Sample
     @ObservationIgnored private(set) var configuration: MenuConfiguration
@@ -225,7 +225,7 @@ struct PopupContent: View {
     }
 }
 
-enum StatusInteraction {
+@MainActor enum StatusInteraction {
     static func isSecondary(_ event: NSEvent) -> Bool {
         event.type == .rightMouseDown || (event.type == .leftMouseDown && event.modifierFlags.contains(.control))
     }
