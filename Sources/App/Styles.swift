@@ -11,7 +11,8 @@ enum Palette {
 extension View {
     func surface(_ inset: CGFloat = 14) -> some View {
         padding(inset).frame(maxWidth: .infinity, alignment: .leading)
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            // A second blur inside MenuBarExtra can mirror menu bar icons across the top.
+            .background(.fill.tertiary, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
     }
     func number(_ size: CGFloat = 14) -> some View {
         self.font(.system(size: size, weight: .semibold, design: .rounded)).monospacedDigit()
