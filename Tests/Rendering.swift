@@ -300,7 +300,8 @@ import IOKit.ps
                         model.fan.active = 3500
                     }
                     let height = PopupLayout.height(page:page, manual:manual)
-                    let root = Dashboard(model: model, page: page, showsCoreGroups: name.hasPrefix("cpu-groups"), availableHeight:height).background(Color(nsColor: .windowBackgroundColor))
+                    model.selectPage(page)
+                    let root = Dashboard(model: model, showsCoreGroups: name.hasPrefix("cpu-groups"), availableHeight:height).background(Color(nsColor: .windowBackgroundColor))
                     let view = NSHostingView(rootView:root)
                     let frame = NSRect(x:0,y:0,width: PopupLayout.size.width,height:height)
                     let window = NSWindow(contentRect:frame,styleMask:[.borderless],backing:.buffered,defer:false)

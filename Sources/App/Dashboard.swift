@@ -12,20 +12,19 @@ enum Page: String, CaseIterable {
 
 struct Dashboard: View {
     let model: Monitor
-    @State var page: Page = .home
     @State var showsCoreGroups = false
     var availableHeight: CGFloat = PopupLayout.size.height
     var body: some View {
         VStack(spacing: 14) {
             HStack(spacing: 8) {
                 NativeSegments(labels: Page.allCases.map(\.rawValue), symbols: Page.allCases.map(\.symbol),
-                               selected: Page.allCases.firstIndex(of: page), name: "화면") { index in
-                    page = Page.allCases[index]
+                               selected: Page.allCases.firstIndex(of: model.page), name: "화면") { index in
+                    model.selectPage(Page.allCases[index])
                 }.frame(height: 32)
                 ScrollToggle(scroll: model.scroll)
             }
             Group {
-                switch page {
+                switch model.page {
                 case .home:
                     ScrollView {
                         Overview(model: model, showsCoreGroups: $showsCoreGroups)
@@ -38,7 +37,6 @@ struct Dashboard: View {
             }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }.padding(16).frame(width: PopupLayout.size.width, height: availableHeight)
             .foregroundStyle(.primary).font(.system(size: 13))
-            .onChange(of: page, initial: true) { _, next in model.selectPage(next) }
     }
 }
 

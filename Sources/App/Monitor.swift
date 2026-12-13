@@ -19,7 +19,7 @@ import IOKit.ps
     }
     @ObservationIgnored private var configuration: MenuConfiguration
     @ObservationIgnored private var pendingReset = SensorSampler.Reset.none
-    @ObservationIgnored private var page: Page = .home
+    private(set) var page: Page = .home
     @ObservationIgnored private var timer: Timer?
     private let sampler = SensorSampler()
     @ObservationIgnored private var readTask: Task<Void, Never>?
@@ -133,6 +133,8 @@ import IOKit.ps
 
     func hidePopup() {
         popupVisible = false
+        // MenuBarExtra retains the dashboard between presentations.
+        page = .home
         resetUsage()
     }
 

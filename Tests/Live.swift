@@ -66,9 +66,14 @@ import IOKit.ps
                 }
                 model.selectPage(.settings)
                 check(model.scope == .menuGPU, "settings uses menu-only reads")
-                model.selectPage(.home)
                 model.hidePopup()
                 check(!model.popupVisible && model.scope == .menuGPU, "dismissal restores selected sensors")
+                model.showPopup()
+                check(model.page == .home && model.scope == .overview, "reopen on the dashboard after dismissing settings")
+                model.selectPage(.settings)
+                model.selectPage(.home)
+                check(model.scope == .overview, "return to the dashboard while still open")
+                model.hidePopup()
                 model.configureMenu(MenuConfiguration())
                 waitUntil { model.menu.configuration.temperature == .cpu }
                 model.setSleep(.display, asleep: true)
