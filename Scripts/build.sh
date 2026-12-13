@@ -1,10 +1,38 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
-export MACOSX_DEPLOYMENT_TARGET=14.0
-mkdir -p .build/obj dist
-app="dist/Mori.app"
+source Scripts/build-common.sh
+case "${1:-}" in
+    test)
+        out=.build/test
+        mkdir -p "$out"
+        # Test products are never registered, launched as services or distributed.
+        printf 'let signerHash = ""\n' > "$out/Signer.swift"
+        ;;
+    "")
+        out=.build
+        ;;
+    *) echo "Usage: $0 [test]" >&2; exit 2 ;;
+esac
+compile_scroll "$out/obj"
+base=("${swiftflags[@]}" "${hardware_sources[@]}" "$out/Signer.swift")
+ui=("${ui_flags[@]}" -import-objc-header Sources/Scroll/Bridge.h "${app_sources[@]}" "${scroll_objects[@]}")
+compile_products() {
+    xcrun swiftc "${base[@]}" -D FAN_SERVICE "${service_sources[@]}" Sources/FanService/main.swift -o "$1"
+    xcrun swiftc "${base[@]}" "${ui[@]}" Sources/App/main.swift -o "$2"
+}
+
+if [[ "${1:-}" == test ]]; then
+    compile_products "$out/FanService" "$out/Mori"
+    xcrun swiftc "${base[@]}" "${ui[@]}" Tests/*.swift -o "$out/Checks"
+    "$out/Checks"
+    xcrun swiftc -swift-version 5 "$out/Signer.swift" Sources/Hardware/FanContract.swift "${service_sources[@]}" Tests/Fan/*.swift -o "$out/FanChecks"
+    "$out/FanChecks"
+    ./Scripts/test-scroll.sh
+    exit
+fi
+
+app="${MORI_OUTPUT_DIR:-dist}/Mori.app"
 contents="$app/Contents"
 helper=local.onejajae.Mori.Fan
 mkdir -p "$contents"/{MacOS,Resources,Library/LaunchDaemons,Library/LaunchServices}
@@ -14,7 +42,6 @@ if ! [[ "$identity" =~ ^[0-9a-fA-F]{40}$ ]]; then
     exit 1
 fi
 printf 'let signerHash = "%s"\n' "$identity" > .build/Signer.swift
-if [[ "${1:-}" != test ]]; then
 cat > "$contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -53,22 +80,7 @@ PLIST
 } > "$contents/Resources/Licenses.txt"
 xcrun swift Scripts/Icon.swift
 iconutil -c icns .build/Mori.iconset -o "$contents/Resources/Mori.icns"
-fi
-for src in Vendor/Scroll/*.m; do
-    xcrun clang -O2 -fobjc-arc -fmodules -IVendor/Scroll -include Sources/Scroll/Bridge.h -c "$src" -o ".build/obj/$(basename "$src" .m).o"
-done
-base=(-target arm64-apple-macos14.0 -O -whole-module-optimization -swift-version 5 Vendor/Stats/smc.swift Sources/Hardware/*.swift .build/Signer.swift)
-ui=(-IVendor/Scroll -import-objc-header Sources/Scroll/Bridge.h Sources/Scroll/*.swift .build/obj/{MouseTap,ScrollSource}.o -framework AppKit -framework IOKit -framework CoreGraphics)
-if [[ "${1:-}" = test ]]; then
-    xcrun swiftc "${base[@]}" "${ui[@]}" Sources/App/{Monitor,Controls,Dashboard,FanClient,StatusArt,Popup}.swift Tests/main.swift -o .build/Checks
-    .build/Checks
-    xcrun swiftc -swift-version 5 .build/Signer.swift Sources/Hardware/FanContract.swift Sources/FanService/Controller.swift Tests/Fan/main.swift -o .build/FanChecks
-    .build/FanChecks
-    ./Scripts/test-scroll.sh
-    exit
-fi
-xcrun swiftc "${base[@]}" -D FAN_SERVICE Sources/FanService/*.swift -o "$contents/Library/LaunchServices/$helper"
-xcrun swiftc "${base[@]}" "${ui[@]}" Sources/App/*.swift -o "$contents/MacOS/Mori"
+compile_products "$contents/Library/LaunchServices/$helper" "$contents/MacOS/Mori"
 codesign --force -s "$identity" --identifier "$helper" --options runtime --timestamp=none "$contents/Library/LaunchServices/$helper"
 codesign --force -s "$identity" --options runtime --timestamp=none "$app"
 codesign --verify --deep --strict "$app"
