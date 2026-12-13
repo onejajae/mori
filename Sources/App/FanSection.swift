@@ -119,7 +119,6 @@ struct FanSection: View {
                 Text(fan.message).font(.caption).foregroundStyle(Palette.amber).fixedSize(horizontal: false, vertical: true)
             }
         }.surface(12)
-            .preference(key: PopupHeight.self, value: PopupLayout.height(page: .home, manual: selection == .manual))
             .onChange(of: fan.active) { _, _ in if model.popupVisible { model.tick() } }
     }
 }

@@ -252,23 +252,96 @@ import IOKit.ps
                 let tap = MouseTap()
                 check(tap.wheelStep == 3, "shared three-line wheel step")
                 check(!tap.isActive, "tap stays inactive in tests")
-                let initialReversal = model.scroll.enabled
-                let scrollButton = ScrollToggle(scroll: model.scroll)
-                let initialHint = scrollButton.hint
-                let contextMenu = StatusInteraction.makeContextMenu(scroll: model.scroll)
-                check(contextMenu.items.filter { !$0.isSeparatorItem }.map(\.title) == ["스크롤 반전", "Mori 종료"], "scroll and quit in context menu")
-                check(contextMenu.items.last?.action == #selector(NSApplication.terminate(_:)), "quit action retained")
-                let toggle = try require(contextMenu.items.first, "toggle item")
-                check(toggle.state == (initialReversal ? .on : .off), "checkmark reflects current setting")
-                contextMenu.performActionForItem(at: 0)
-                check(scrollButton.hint != initialHint && scrollButton.hint.hasSuffix(initialReversal ? "켜기" : "끄기"),
-                      "scroll tooltip updates with the shared toggle and describes the next action")
-                check(model.scroll.enabled != initialReversal && toggle.state == (initialReversal ? .off : .on), "context action updates shared scroll setting")
-                check(model.store.bool(forKey: "reverseEnabled") == model.scroll.enabled, "context setting persists")
-                let reopenedMenu = StatusInteraction.makeContextMenu(scroll: model.scroll)
-                check(reopenedMenu.items.first?.state == toggle.state, "checkmark survives reopening")
-                reopenedMenu.performActionForItem(at: 0)
-                check(model.scroll.enabled == initialReversal, "second action restores initial scroll setting")
+                let menu = SettingsMenu.make(for: model)
+                check(menu.items.filter { !$0.isSeparatorItem }.map(\.title) == [
+                    "스크롤 반전", "휠 한 칸 이동량", "온도 표시 기준", "배터리 표시", "갱신 주기",
+                    "로그인 시 시작", "팬 제어 권한", "Mori 정보", "Mori 종료"
+                ], "all settings available directly from the secondary menu")
+                check(menu.items.last?.action == #selector(NSApplication.terminate(_:)), "quit action retained")
+                let toggle = try require(menu.items.first, "toggle item")
+                check(toggle.state == .off && menu.item(withTitle: "휠 한 칸 이동량")?.isEnabled == false,
+                      "scroll reversal off disables wheel options")
+                menu.performActionForItem(at: 0)
+                check(model.scroll.enabled && toggle.state == .on, "context action updates shared scroll setting")
+                check(model.store.bool(forKey: "reverseEnabled"), "context setting persists")
+                let reopened = SettingsMenu.make(for: model)
+                check(reopened.items.first?.state == .on, "checkmark survives reopening")
+                check((reopened.item(withTitle: "손쉬운 사용 허용…") != nil) == !model.scroll.trusted,
+                      "offer access only when missing")
+                let steps = try require(reopened.item(withTitle: "휠 한 칸 이동량")?.submenu, "wheel steps")
+                check(steps.items.count == 31 && steps.item(withTitle: "3줄")?.state == .on, "all wheel options")
+                steps.performActionForItem(at: 30)
+                check(model.scroll.wheelStep == 30, "last wheel option")
+                steps.performActionForItem(at: 0)
+                check(model.scroll.wheelStep == 0, "system wheel option")
+                reopened.performActionForItem(at: 0)
+                check(!model.scroll.enabled, "second action restores initial scroll setting")
+            }
+        }
+        run("menu display preferences") {
+            try withMonitor { model in
+                @MainActor func choose(_ title: String, _ value: String) throws {
+                    let menu = SettingsMenu.make(for: model)
+                    let sub = try require(menu.item(withTitle: title)?.submenu, title)
+                    let index = try require(sub.items.firstIndex { $0.title == value }, value)
+                    sub.performActionForItem(at: index)
+                    let fresh = SettingsMenu.make(for: model)
+                    let options = try require(fresh.item(withTitle: title)?.submenu, title)
+                    check(options.items.filter { $0.state == .on }.map(\.title) == [value], "one checkmark for " + value)
+                }
+                try choose("온도 표시 기준", "GPU")
+                check(model.scope == .menuGPU && !model.popupVisible, "no need to open the dashboard")
+                try choose("배터리 표시", "왼쪽")
+                try choose("배터리 표시", "끔")
+                let hidden = MenuBarPreferences(store: model.store)
+                check(!hidden.showBattery && hidden.batteryPosition == .left, "remember last side when hidden")
+                try choose("배터리 표시", "오른쪽")
+                try choose("온도 표시 기준", "CPU")
+                check(model.scope == .menuCPU, "return to CPU")
+                for seconds in Monitor.intervals {
+                    try choose("갱신 주기", "\(seconds)초")
+                    check(model.store.integer(forKey: "interval") == seconds, "saved interval")
+                }
+            }
+        }
+        run("menu login and fan access") {
+            try withStore { store in
+                let login = FakeRegistration(), service = FakeRegistration()
+                var requests = 0
+                let model = Monitor(store: store, tap: FakeTap(), fan: FanClient(service: service),
+                                    loginItem: LoginItem(service: login, openSettings: { requests += 1 }))
+                defer { model.finish() }
+                @MainActor func fanMenu() throws -> NSMenu {
+                    try require(SettingsMenu.make(for: model).item(withTitle: "팬 제어 권한")?.submenu, "fan menu")
+                }
+                let initial = SettingsMenu.make(for: model)
+                let start = try require(initial.items.firstIndex { $0.title == "로그인 시 시작" }, "login")
+                initial.performActionForItem(at: start)
+                let pending = SettingsMenu.make(for: model)
+                check(pending.item(withTitle: "로그인 시 시작")?.state == .on && requests == 1, "pending login")
+                let approve = try require(pending.items.firstIndex { $0.title == "로그인 승인 대기 · 설정 열기…" }, "approval")
+                pending.performActionForItem(at: approve)
+                check(requests == 2 && login.registrations == 1, "reopen approval without registering twice")
+                pending.performActionForItem(at: start)
+                check(login.status == .notRegistered, "disable login")
+                let unregistered = try fanMenu()
+                check(unregistered.items.first?.isEnabled == false && service.registrations == 0, "no implicit fan setup")
+                service.status = .requiresApproval
+                let approval = try fanMenu()
+                check(approval.item(withTitle: "승인 대기")?.isEnabled == false, "pending daemon")
+                service.status = .enabled
+                model.fan.active = 3200
+                let manual = try fanMenu()
+                check(manual.items.last?.isEnabled == false, "no removal during manual control")
+                model.fan.active = 0
+                model.fan.busy = true
+                let busy = try fanMenu()
+                check(busy.items.last?.isEnabled == false, "no removal during a request")
+                model.fan.busy = false
+                let automatic = try fanMenu()
+                check(automatic.items.last?.isEnabled == true, "allow removal in auto mode")
+                automatic.performActionForItem(at: automatic.items.count - 1)
+                check(service.status == .notRegistered, "remove fake service")
             }
         }
         run("secondary mouse button") {
@@ -282,7 +355,8 @@ import IOKit.ps
                 check(StatusInteraction.isSecondary(event) == expected, "only secondary mouse-down opens the menu")
             }
         }
-        for (page,name,manual) in [(Page.home,"home",false),(.settings,"settings",false),(.home,"cpu-groups",false),(.home,"tiles-full",false),(.home,"cpu-groups-full",false),(.home,"manual",true)] {
+        for name in ["home", "cpu-groups", "tiles-full", "cpu-groups-full", "manual"] {
+            let manual = name == "manual"
             run("preview \(name)") {
                 try withMonitor(manual: manual) { model in
                     model.sample = sample()
@@ -299,8 +373,7 @@ import IOKit.ps
                         model.sample.target = 3500
                         model.fan.active = 3500
                     }
-                    let height = PopupLayout.height(page:page, manual:manual)
-                    model.selectPage(page)
+                    let height = PopupLayout.height(manual: manual)
                     let root = Dashboard(model: model, showsCoreGroups: name.hasPrefix("cpu-groups"), availableHeight:height).background(Color(nsColor: .windowBackgroundColor))
                     let view = NSHostingView(rootView:root)
                     let frame = NSRect(x:0,y:0,width: PopupLayout.size.width,height:height)

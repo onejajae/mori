@@ -29,25 +29,17 @@ import AppKit
         return nil
     }
 
-    static func present(for button: NSStatusBarButton, scroll: ScrollEngine) {
-        guard let view = button.window?.contentView else { return }
-        let menu = makeContextMenu(scroll: scroll)
-        let origin = NSPoint(x: view.bounds.minX, y: view.isFlipped ? view.bounds.maxY : view.bounds.minY)
+    static func present(for button: NSStatusBarButton, model: Monitor) {
+        guard let window = button.window, let screen = window.screen else { return }
+        let menu = SettingsMenu.make(for: model)
+        // On a notched screen the status button ends above the menu bar edge.
+        // Keep the first item below that edge so AppKit doesn't scroll it away.
+        let anchor = window.convertToScreen(button.convert(button.bounds, to: nil))
+        let frame = screen.visibleFrame
+        let x = anchor.minX + menu.size.width <= frame.maxX ? anchor.minX : anchor.maxX - menu.size.width
+        let origin = NSPoint(x: max(frame.minX, x), y: min(anchor.minY, frame.maxY) - 6)
         button.highlight(true)
         defer { button.highlight(false) }
-        menu.popUp(positioning: nil, at: origin, in: view)
-    }
-
-    static func makeContextMenu(scroll: ScrollEngine) -> NSMenu {
-        let menu = NSMenu()
-        let reverse = NSMenuItem(title: "스크롤 반전", action: #selector(ScrollEngine.toggleReversal(_:)), keyEquivalent: "")
-        reverse.target = scroll
-        reverse.state = scroll.enabled ? .on : .off
-        menu.addItem(reverse)
-        menu.addItem(.separator())
-        let quit = NSMenuItem(title: "Mori 종료", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
-        quit.target = NSApp
-        menu.addItem(quit)
-        return menu
+        menu.popUp(positioning: nil, at: origin, in: nil)
     }
 }

@@ -302,14 +302,12 @@ import IOKit.ps
             check(MenuTemperature.gpu.metric.display(fixture).1 == "–", "no CPU fallback")
         }
         run("popup layout") {
-            check(Page.allCases == [.home, .settings], "fan settings are inline")
-            check(PopupLayout.height(page: .settings, manual: true) == PopupLayout.size.height &&
-                  PopupLayout.height(page: .settings, manual: false) == PopupLayout.height(page: .home, manual: false),
-                  "settings matches the standard dashboard size in either fan mode")
-            check(PopupLayout.height(page: .home, manual: true) == 452, "expand for the manual slider")
-            check(PopupLayout.fittedHeight(452, in: CGRect(x: -1280, y: 0, width: 1280, height: 440)) == 430,
+            check(PopupLayout.size == CGSize(width: 382, height: 372), "compact dashboard size")
+            check(PopupLayout.height(manual: false) == PopupLayout.size.height, "automatic height")
+            check(PopupLayout.height(manual: true) == 406, "expand for the manual slider")
+            check(PopupLayout.fittedHeight(406, in: CGRect(x: -1280, y: 0, width: 1280, height: 390)) == 380,
                   "short displays keep all rows reachable by scrolling")
-            check(PopupLayout.fittedHeight(418, in: .infinite) == 418, "use ideal size until the window is attached")
+            check(PopupLayout.fittedHeight(372, in: .infinite) == 372, "use ideal size until the window is attached")
         }
     }
 }

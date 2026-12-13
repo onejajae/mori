@@ -64,15 +64,12 @@ import IOKit.ps
                     check(model.sample.cpuUsage.total != nil && model.sample.system != nil && model.sample.used != nil,
                           "active dashboard primes CPU and power even with a ten-second interval")
                 }
-                model.selectPage(.settings)
-                check(model.scope == .menuGPU, "settings uses menu-only reads")
                 model.hidePopup()
                 check(!model.popupVisible && model.scope == .menuGPU, "dismissal restores selected sensors")
+                let contextMenu = SettingsMenu.make(for: model)
+                check(!contextMenu.items.isEmpty && model.scope == .menuGPU, "context menu preserves lightweight sampling")
                 model.showPopup()
-                check(model.page == .home && model.scope == .overview, "reopen on the dashboard after dismissing settings")
-                model.selectPage(.settings)
-                model.selectPage(.home)
-                check(model.scope == .overview, "return to the dashboard while still open")
+                check(model.scope == .overview, "reopen the dashboard after using the context menu")
                 model.hidePopup()
                 model.configureMenu(MenuConfiguration())
                 waitUntil { model.menu.configuration.temperature == .cpu }

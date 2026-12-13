@@ -2,19 +2,14 @@ import AppKit
 import SwiftUI
 
 enum PopupLayout {
-    static let size = CGSize(width: 382, height: 418)
-    static func height(page: Page, manual: Bool) -> CGFloat {
-        page == .home && manual ? 452 : size.height
+    static let size = CGSize(width: 382, height: 372)
+    static func height(manual: Bool) -> CGFloat {
+        manual ? 406 : size.height
     }
 
     static func fittedHeight(_ preferred: CGFloat, in screen: CGRect) -> CGFloat {
         min(preferred, max(1, screen.height - 10))
     }
-}
-
-struct PopupHeight: PreferenceKey {
-    static let defaultValue = PopupLayout.size.height
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
 }
 
 // Blur the window's own glass uniformly so reflected menu bar glyphs disappear
@@ -57,10 +52,10 @@ struct PopupContent: View {
     let model: Monitor
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    @State private var height = PopupLayout.size.height
     @State private var visibleFrame = CGRect.infinite
 
     var body: some View {
+        let height = PopupLayout.height(manual: model.fan.active > 0)
         Dashboard(model: model, availableHeight: PopupLayout.fittedHeight(height, in: visibleFrame))
             .background {
                 PopupBackdrop { visibleFrame = $0 }
@@ -72,7 +67,6 @@ struct PopupContent: View {
                     }
                     .allowsHitTesting(false)
             }
-            .onPreferenceChange(PopupHeight.self) { height = $0 }
             .onAppear { model.showPopup() }
             .onDisappear { model.hidePopup() }
     }

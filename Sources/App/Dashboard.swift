@@ -1,42 +1,20 @@
 import SwiftUI
 
-enum Page: String, CaseIterable {
-    case home = "현황", settings = "설정"
-    var symbol: String {
-        switch self {
-        case .home: return "waveform.path.ecg"
-        case .settings: return "slider.horizontal.3"
-        }
-    }
-}
-
 struct Dashboard: View {
     let model: Monitor
     @State var showsCoreGroups = false
     var availableHeight: CGFloat = PopupLayout.size.height
+
     var body: some View {
-        VStack(spacing: 14) {
-            HStack(spacing: 8) {
-                NativeSegments(labels: Page.allCases.map(\.rawValue), symbols: Page.allCases.map(\.symbol),
-                               selected: Page.allCases.firstIndex(of: model.page), name: "화면") { index in
-                    model.selectPage(Page.allCases[index])
-                }.frame(height: 32)
-                ScrollToggle(scroll: model.scroll)
-            }
-            Group {
-                switch model.page {
-                case .home:
-                    ScrollView {
-                        Overview(model: model, showsCoreGroups: $showsCoreGroups)
-                            .padding(1)
-                    }.scrollBounceBehavior(.basedOnSize)
-                case .settings:
-                    SettingsView(model: model)
-                        .preference(key: PopupHeight.self, value: PopupLayout.height(page: .settings, manual: false))
-                }
-            }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        }.padding(16).frame(width: PopupLayout.size.width, height: availableHeight)
-            .foregroundStyle(.primary).font(.system(size: 13))
+        ScrollView {
+            Overview(model: model, showsCoreGroups: $showsCoreGroups)
+                .padding(1)
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .padding(16)
+        .frame(width: PopupLayout.size.width, height: availableHeight)
+        .foregroundStyle(.primary)
+        .font(.system(size: 13))
     }
 }
 
@@ -99,44 +77,5 @@ struct Overview: View {
                 Text(UnitPower.watts.symbol).number(11).foregroundStyle(Palette.dim)
             }
         }
-    }
-}
-
-struct ScrollToggle: View {
-    @Bindable var scroll: ScrollEngine
-    @State private var hovering = false
-    @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiate
-
-    var hint: String {
-        if !scroll.enabled { return "스크롤 반전 꺼짐 · 클릭하여 켜기" }
-        if scroll.running { return "스크롤 반전 켜짐 · 클릭하여 끄기" }
-        let reason = scroll.conflict ? "Scroll Reverser 실행 중" :
-            scroll.trusted ? "연결 대기 중" : "손쉬운 사용 권한 필요"
-        return "스크롤 반전 대기 · " + reason + " · 클릭하여 끄기"
-    }
-
-    @ViewBuilder private var icon: some View {
-        let tint = scroll.running ? Palette.mint : scroll.enabled ? Palette.amber : Palette.dim
-        let waiting = differentiate && scroll.enabled && !scroll.running
-        let symbol = Image(systemName: waiting ? "hourglass" : scroll.enabled ? "computermouse.fill" : "computermouse")
-            .font(.system(size: 15, weight: .medium))
-            .foregroundStyle(tint)
-            .frame(width: 32, height: 32)
-        if #available(macOS 26, *) {
-            symbol.glassEffect(.regular.tint(scroll.enabled ? tint.opacity(0.16) : nil).interactive(), in: .circle)
-        } else {
-            symbol.background(scroll.enabled ? tint.opacity(0.16) : Color.primary.opacity(0.08), in: Circle())
-        }
-    }
-
-    var body: some View {
-        Toggle(isOn: $scroll.enabled) { icon.contentShape(Circle()) }
-        .toggleStyle(.button).buttonStyle(.plain)
-        // Clear AppKit's help text on exit while the menu bar session is still tracking.
-        .onHover { hovering = $0 }
-        .help(hovering ? hint : "")
-        .accessibilityHint(hint)
-        .accessibilityLabel("스크롤 반전")
-        .accessibilityValue(scroll.running ? "켜짐" : scroll.enabled ? "대기" : "꺼짐")
     }
 }

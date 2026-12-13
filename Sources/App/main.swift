@@ -12,7 +12,7 @@ import SwiftUI
         clicks = NSEvent.addLocalMonitorForEvents(matching: [.rightMouseDown, .leftMouseDown]) { [weak self] event in
             guard let self, StatusInteraction.isSecondary(event),
                   let button = StatusInteraction.button(in: event.window?.contentView) else { return event }
-            StatusInteraction.present(for: button, scroll: self.model.scroll)
+            StatusInteraction.present(for: button, model: self.model)
             return nil
         }
     }

@@ -19,7 +19,6 @@ import IOKit.ps
     }
     @ObservationIgnored private var configuration: MenuConfiguration
     @ObservationIgnored private var pendingReset = SensorSampler.Reset.none
-    private(set) var page: Page = .home
     @ObservationIgnored private var timer: Timer?
     private let sampler = SensorSampler()
     @ObservationIgnored private var readTask: Task<Void, Never>?
@@ -31,7 +30,7 @@ import IOKit.ps
     private var canSample: Bool { state == .running }
 
     var scope: SensorScope {
-        popupVisible && page == .home ? .overview : configuration.temperature.menuScope
+        popupVisible ? .overview : configuration.temperature.menuScope
     }
 
     init(store: UserDefaults = .standard, tap: ScrollTap = MouseTap(),
@@ -133,16 +132,7 @@ import IOKit.ps
 
     func hidePopup() {
         popupVisible = false
-        // MenuBarExtra retains the dashboard between presentations.
-        page = .home
         resetUsage()
-    }
-
-    func selectPage(_ next: Page) {
-        guard page != next else { return }
-        page = next
-        if page == .settings { resetUsage() }
-        else if popupVisible { tick() }
     }
 
     private func resetUsage() {
