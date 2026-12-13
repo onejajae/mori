@@ -59,9 +59,12 @@ import Darwin
         else { return nil }
         return policy.target(value, hottest: max(cpu,gpu))
     }
-    func change(_ value: Int, by id: UUID) -> FanReply {
+    func change(_ value: Int, by id: UUID, mayAcquire: Bool) -> FanReply {
         if let other = lease.owner, other != id { return FanReply(.otherSession) }
         if value == 0 { return restore() ? .success : FanReply(.recoveryPending) }
+        guard mayAcquire || lease.owner == id else {
+            return FanReply(recovering ? .recoveryPending : .controlStopped)
+        }
         guard !recovering, let target = desired(value) else {
             return FanReply(restore() ? .policyDenied : .recoveryPending)
         }

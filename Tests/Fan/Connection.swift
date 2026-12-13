@@ -34,6 +34,8 @@ import Foundation
 
                 apply(3200)
                 check(client.active == 3200 && client.message.isEmpty, "enter manual mode through XPC")
+                apply(3600)
+                check(client.active == 3600 && device.readings["F0Tg"] == 3600, "adjust on the current lease")
                 apply(0)
                 check(client.active == 0 && device.readings["F0md"] == 0, "release through XPC")
                 apply(3100)
@@ -45,6 +47,23 @@ import Foundation
                 }
                 check(client.active == 0 && !client.message.isEmpty && device.readings["F0md"] == 0,
                       "reject an expired heartbeat through XPC")
+
+                apply(3200)
+                device.time += FanContract.leaseDuration
+                controller.check()
+                check(device.readings["F0md"] == 0, "watchdog released before a delayed XPC request")
+                apply(3350)
+                check(client.active == 0 && !client.message.isEmpty && device.readings["F0md"] == 0 &&
+                      device.readings["F0Tg"] == 3200, "a stale session cannot reacquire after watchdog release")
+
+                apply(3150)
+                check(client.active == 3150, "a fresh connection can acquire after expiry")
+                client.stop()
+                let disconnectDeadline = ProcessInfo.processInfo.systemUptime + 2
+                while device.readings["F0md"] != 0 && ProcessInfo.processInfo.systemUptime < disconnectDeadline {
+                    RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01))
+                }
+                check(device.readings["F0md"] == 0, "disconnect releases the device")
 
                 device.failTarget = true
                 apply(3400)
