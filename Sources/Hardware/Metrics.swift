@@ -2,20 +2,6 @@ import Foundation
 import IOKit
 import IOKit.ps
 
-enum Hardware {
-    static let model: String = {
-        var buf = [CChar](repeating: 0, count: 128), size = buf.count
-        return sysctlbyname("hw.model", &buf, &size, nil, 0) == 0 ? String(cString: buf) : ""
-    }()
-    // Stats v3.1.3 Modules/Sensors/values.swift, M5 thermal zones.
-    static let cpuKeys = ["Tp00","Tp04","Tp08","Tp0C","Tp0G","Tp0K","Tp0O","Tp0R","Tp0U",
-                          "Tp0X","Tp0a","Tp0d","Tp0g","Tp0j","Tp0m","Tp0p","Tp0u","Tp0y"]
-    static let gpuKeys = ["Tg0U","Tg0X","Tg0d","Tg0g","Tg0j","Tg1Y","Tg1c","Tg1g"]
-    static func temperatures(_ keys: [String]) -> [Double] {
-        keys.compactMap { SMC.shared.getValue($0) }.filter { (1...128).contains($0) }
-    }
-}
-
 struct BatteryStatus: Equatable {
     let level: Int
     let plugged: Bool
@@ -101,11 +87,8 @@ struct Sample {
     }
     var memoryPercent: Double? { used.map { min(100, max(0, $0 * 100 / total)) } }
     var modeText: String {
-        switch mode {
-        case 0, 3: return "자동"
-        case 1: return "수동"
-        default: return "확인 중"
-        }
+        guard let mode = FanMode(mode) else { return "확인 중" }
+        return mode.isAutomatic ? "자동" : "수동"
     }
 }
 
@@ -207,7 +190,7 @@ struct DisplaySensors {
             let reading = read(key)
             if reading.missing {
                 keys.removeAll { $0 == key }
-            } else if let value = reading.value, (1...128).contains(value) {
+            } else if let value = reading.value, Hardware.temperatureRange.contains(value) {
                 sum += value
                 count += 1
             }
@@ -225,11 +208,11 @@ struct DisplaySensors {
         var s = Sample()
         if scope.cpu { s.cpu = Self.mean(&cpuKeys, read: read) }
         if scope.gpu { s.gpu = Self.mean(&gpuKeys, read: read) }
-        s.rpm = read("F0Ac").value
+        s.rpm = read(Hardware.Key.fanSpeed).value
         // Only a confirmed stop makes the percentage independent of the
         // exact maximum. Never reuse this value for the manual slider.
         if scope == .overview || s.rpm != 0 || maximum == nil {
-            maximum = read("F0Mx").value.flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
+            maximum = read(Hardware.Key.fanMaximum).value.flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
         }
         s.high = maximum
         return s
@@ -319,16 +302,16 @@ final class Reader {
         s.cpuUsage = cpuUsage()
         let gpu = properties("IOAccelerator", ["PerformanceStatistics"])["PerformanceStatistics"] as? [String: Any]
         s.gpuLoad = (gpu?["Device Utilization %"] as? NSNumber)?.doubleValue
-        s.low = smc.getValue("F0Mn")
-        s.mode = smc.getValue("F0md")
-        s.target = smc.getValue("F0Tg")
+        s.low = smc.getValue(Hardware.Key.fanMinimum)
+        s.mode = smc.getValue(Hardware.Key.fanMode)
+        s.target = smc.getValue(Hardware.Key.fanTarget)
         s.used = ram()
         // IOPowerSources supplies the user-visible state. The registry still supplies watts.
         var keys = ["Voltage", "InstantAmperage", "Amperage", "PowerTelemetryData"]
         if status == nil { keys += fallbackKeys }
         s.battery = Battery(properties("AppleSmartBattery", keys), status: status)
-        s.system = smc.getValue("PSTR").flatMap { (0.01...300).contains($0) ? $0 : nil } ?? s.battery.load
-        if s.battery.plugged, let dc = smc.getValue("PDTR"), (0...300).contains(dc) {
+        s.system = smc.getValue(Hardware.Key.systemPower).flatMap { (0.01...300).contains($0) ? $0 : nil } ?? s.battery.load
+        if s.battery.plugged, let dc = smc.getValue(Hardware.Key.adapterPower), (0...300).contains(dc) {
             s.battery.input = dc
         }
         return s

@@ -1,13 +1,19 @@
 import Foundation
 
-// This target links a fake device instead of the SMC implementation. No hardware writes.
-final class SMC {
-    static let shared = SMC()
+final class FakeFanDevice: FanDevice {
+    var model = "Mac17,2"
+    var heat = 55.0
+    var missing = false
+    var thermalState = ProcessInfo.ThermalState.nominal
     var readings = ["F0Mn":2317.0,"F0Mx":6550,"FNum":1,"F0md":0,"F0Tg":0]
     var failTarget = false, failRestore = false
     var restores = 0
     let lastFanIssue = "F0Tg 쓰기 실패"
-    func getValue(_ key: String) -> Double? { readings[key] }
+    func getValue(_ key: String) -> Double? {
+        if Hardware.cpuKeys.contains(key) { return heat }
+        if Hardware.gpuKeys.contains(key) { return missing ? nil : heat }
+        return readings[key]
+    }
     func setManualTarget(_ value: Int) -> Bool {
         readings["F0md"] = 1
         if failTarget { return false }
@@ -21,21 +27,11 @@ final class SMC {
         return true
     }
 }
-enum Hardware {
-    static let model = "Mac17,2"
-    static let cpuKeys = ["cpu"], gpuKeys = ["gpu"]
-    static var heat = 55.0
-    static var missing = false
-    static func temperatures(_ keys: [String]) -> [Double] {
-        if missing && keys == gpuKeys { return [] }
-        return [heat]
-    }
-}
 let suite = "Mori.Fan.Tests."+UUID().uuidString
 let prefs = UserDefaults(suiteName: suite)!
 var time = 100.0
-let c = Controller(preferences: prefs, time: { time })
-let hw = SMC.shared
+let hw = FakeFanDevice()
+let c = Controller(device: hw, preferences: prefs, time: { time })
 let owner = UUID()
 var count = 0
 func check(_ condition: Bool, _ name: String) {
@@ -47,6 +43,16 @@ c.queue.sync {
     prefs.set(true, forKey:"MoriOwnsFan")
     c.start()
     check(hw.restores == 1 && !prefs.bool(forKey:"MoriOwnsFan"), "recover interrupted session")
+    hw.model = "unknown"
+    check(!apply(), "refuse unsupported hardware")
+    hw.model = "Mac17,2"
+    hw.thermalState = .serious
+    check(!apply(), "respect thermal pressure independent of sensor readings")
+    hw.thermalState = .nominal
+    hw.readings["FNum"] = 2
+    check(!apply(), "refuse a second fan")
+    hw.readings["FNum"] = 1
+    hw.readings["F0md"] = 3
     check(apply() && hw.readings["F0Tg"] == 2317, "enter minimum")
     check(!c.change(6550, by:UUID()).isEmpty, "reject concurrent client")
     time += 7
@@ -67,25 +73,25 @@ c.queue.sync {
     check(!apply(2316) && hw.readings["F0md"] == 0, "reject below minimum")
     check(apply(6550) && hw.readings["F0Tg"] == 6550, "enter maximum")
     check(apply(2317) && hw.readings["F0Tg"] == 2317, "switch to minimum")
-    Hardware.heat = 82
+    hw.heat = 82
     c.check()
     check(hw.readings["F0Tg"] == 6550, "raise speed")
-    Hardware.heat = 65
+    hw.heat = 65
     c.check()
     check(hw.readings["F0Tg"] == 2317, "restore selected speed when temperature falls")
-    Hardware.heat = 90
+    hw.heat = 90
     c.check()
     check(hw.readings["F0md"] == 0, "thermal fallback")
-    Hardware.heat = 60
+    hw.heat = 60
     hw.failTarget = true
     let failed = c.change(2317, by: owner)
     check(failed.contains("F0Tg") && failed.contains("자동 모드") && hw.readings["F0md"] == 0, "partial write error and rollback")
     hw.failTarget = false
     check(apply(), "re-enter")
-    Hardware.missing = true
+    hw.missing = true
     c.check()
     check(hw.readings["F0md"] == 0, "missing sensor fallback")
-    Hardware.missing = false
+    hw.missing = false
     check(apply(), "recover sensor")
     hw.failRestore = true
     c.disconnect(owner)

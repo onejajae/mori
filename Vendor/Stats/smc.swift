@@ -44,16 +44,6 @@ internal enum SMCKeys: UInt8 {
     case readVers = 12
 }
 
-public enum FanMode: Int, Codable {
-    case automatic = 0
-    case forced = 1
-    case auto3 = 3
-    
-    public var isAutomatic: Bool {
-        self == .automatic || self == .auto3
-    }
-}
-
 internal struct SMCKeyData_t {
     typealias SMCBytes_t = (UInt8, UInt8, UInt8, UInt8, UInt8, UInt8, UInt8,
                             UInt8, UInt8, UInt8, UInt8, UInt8, UInt8, UInt8,
@@ -284,8 +274,8 @@ public class SMC {
     
 
     func compatibleFanKeys() -> Bool {
-        var mode = SMCVal_t("F0md")
-        var target = SMCVal_t("F0Tg")
+        var mode = SMCVal_t(Hardware.Key.fanMode)
+        var target = SMCVal_t(Hardware.Key.fanTarget)
         return read(&mode) == kIOReturnSuccess && mode.dataSize == 1 &&
                read(&target) == kIOReturnSuccess && target.dataSize == 4 && target.dataType == "flt "
     }
@@ -314,22 +304,22 @@ public class SMC {
 
     func setManualTarget(_ rpm: Int) -> Bool {
         lastFanIssue = ""
-        guard let minRPM = getValue("F0Mn"), let maxRPM = getValue("F0Mx"),
-              Double(rpm) >= minRPM, Double(rpm) <= maxRPM else {
+        guard let policy = FanPolicy(minimum: getValue(Hardware.Key.fanMinimum), maximum: getValue(Hardware.Key.fanMaximum)),
+              policy.limits.contains(rpm) else {
             return fanError("회전수 범위 확인 실패")
         }
-        var mode = SMCVal_t("F0md")
-        var target = SMCVal_t("F0Tg")
+        var mode = SMCVal_t(Hardware.Key.fanMode)
+        var target = SMCVal_t(Hardware.Key.fanTarget)
         guard read(&mode) == kIOReturnSuccess, mode.dataSize == 1 else {
             return fanError("팬 모드 읽기 실패 (F0md)")
         }
         guard read(&target) == kIOReturnSuccess, target.dataSize == 4, target.dataType == "flt " else {
             return fanError("목표 속도 읽기 실패 (F0Tg)")
         }
-        if mode.bytes[0] != 1 {
-            mode.bytes[0] = 1
+        if mode.bytes[0] != FanMode.forced.rawValue {
+            mode.bytes[0] = FanMode.forced.rawValue
             guard writeFan(mode) else { return false }
-            guard FanReadback.wait(attempts: 8, delay: 0.025, until: { self.getValue("F0md") == 1 }) else {
+            guard FanReadback.wait(attempts: 8, delay: 0.025, until: { FanMode(self.getValue(Hardware.Key.fanMode)) == .forced }) else {
                 return fanError("수동 전환 확인 실패 (F0md)")
             }
         }
@@ -340,13 +330,13 @@ public class SMC {
         var actual: Double?
         var modeRead: Double?
         let confirmed = FanReadback.wait(attempts: 31, delay: 0.05) {
-            modeRead = self.getValue("F0md")
-            actual = self.getValue("F0Tg")
+            modeRead = self.getValue(Hardware.Key.fanMode)
+            actual = self.getValue(Hardware.Key.fanTarget)
             return FanReadback.matches(mode: modeRead, target: actual, request: rpm)
         }
         if !confirmed {
             let value = actual.map { String(format: "%.1f", $0) } ?? "–"
-            let measured = getValue("F0Ac").map { String(format: "%.1f", $0) } ?? "–"
+            let measured = getValue(Hardware.Key.fanSpeed).map { String(format: "%.1f", $0) } ?? "–"
             let state = modeRead.map { String(format: "%.0f", $0) } ?? "–"
             return fanError("목표 속도 확인 실패 (요청 \(rpm), 목표 \(value), 현재 \(measured) RPM, 모드 \(state))")
         }
@@ -354,16 +344,16 @@ public class SMC {
     }
 
     func useSystemFan() -> Bool {
-        var mode = SMCVal_t("F0md")
+        var mode = SMCVal_t(Hardware.Key.fanMode)
         guard read(&mode) == kIOReturnSuccess, mode.dataSize == 1 else {
             return fanError("자동 복귀 중 팬 모드 확인 실패")
         }
-        if mode.bytes[0] == 0 || mode.bytes[0] == 3 { return true }
-        mode.bytes[0] = 0
+        if FanMode(rawValue: mode.bytes[0])?.isAutomatic == true { return true }
+        mode.bytes[0] = FanMode.automatic.rawValue
         guard writeFan(mode) else { return false }
         return FanReadback.wait(attempts: 11, delay: 0.025) {
-            guard let current = self.getValue("F0md") else { return false }
-            return current == 0 || current == 3
+            guard let current = self.getValue(Hardware.Key.fanMode) else { return false }
+            return FanMode(current)?.isAutomatic == true
         }
     }
     #endif

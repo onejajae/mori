@@ -49,9 +49,7 @@ enum FanControlMode: String, CaseIterable {
     case manual = "수동", automatic = "자동"
 
     static func limits(_ sample: Sample) -> ClosedRange<Int>? {
-        guard let low = sample.low, let high = sample.high,
-              (500...11000).contains(low), (501...12000).contains(high), Int(high) > Int(low) else { return nil }
-        return Int(low)...Int(high)
+        FanPolicy(minimum: sample.low, maximum: sample.high)?.limits
     }
 
     func request(for sample: Sample) -> Int? {
@@ -62,7 +60,7 @@ enum FanControlMode: String, CaseIterable {
 
     static func selected(for sample: Sample, active: Int) -> FanControlMode? {
         if active > 0 { return .manual }
-        return sample.mode == 0 || sample.mode == 3 ? .automatic : nil
+        return FanMode(sample.mode)?.isAutomatic == true ? .automatic : nil
     }
 }
 
@@ -158,7 +156,7 @@ struct FanSection: View {
     @ObservedObject var fan: FanClient
     private var s: Sample { model.sample }
     private var limits: ClosedRange<Int>? {
-        Hardware.model == "Mac17,2" ? FanControlMode.limits(s) : nil
+        Hardware.supportsFanControl(Hardware.model) ? FanControlMode.limits(s) : nil
     }
     private var selection: FanControlMode? { FanControlMode.selected(for: s, active: fan.active) }
     private var canSelect: Bool {
@@ -202,7 +200,7 @@ struct FanSection: View {
             }
             if limits == nil {
                 Text("팬 속도 범위를 확인할 수 없습니다.").font(.caption).foregroundStyle(dim)
-            } else if fan.active == 0 && s.mode == 1 && !fan.busy {
+            } else if fan.active == 0 && FanMode(s.mode) == .forced && !fan.busy {
                 Text("다른 앱의 팬 제어를 자동으로 전환하세요.").font(.caption).foregroundStyle(dim)
             }
             if !fan.message.isEmpty {

@@ -6,7 +6,7 @@ import IOKit
 import Darwin
 
 typealias Packet = SMCKeyData_t
-let fanKeys = ["F0Ac", "F0Mx"]
+let fanKeys = [Hardware.Key.fanSpeed, Hardware.Key.fanMaximum]
 
 func openSMC() -> io_connect_t {
     precondition(MemoryLayout<Packet>.stride == 80 && MemoryLayout<Packet>.offset(of: \Packet.keyInfo) == 28 &&

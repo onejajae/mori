@@ -8,9 +8,9 @@ enum LiveFanCheck {
         let client = FanClient()
         let smc = SMC.shared
         let s = Reader().read()
-        let temps = Hardware.temperatures(Hardware.cpuKeys + Hardware.gpuKeys)
+        let temps = Hardware.temperatures(Hardware.cpuKeys + Hardware.gpuKeys, read: smc.getValue)
         print("daemon status", client.status.rawValue, "peak", temps.max() ?? -1, "rpm", s.rpm ?? -1)
-        guard client.status == .enabled, Hardware.model == "Mac17,2", s.mode == 0,
+        guard client.status == .enabled, Hardware.supportsFanControl(Hardware.model), FanMode(s.mode) == .automatic,
               s.rpm == 0, let peak = temps.max(), peak < 75, let low = s.low, let high = s.high,
               low >= 1500, low < 3200, high > 3200 else { return 2 }
         let request = checkMotion ? 3200 : Int(low)
@@ -18,11 +18,11 @@ enum LiveFanCheck {
         func elapsed() -> Double { ProcessInfo.processInfo.systemUptime - start }
         var last = "", seen = false, spinning = false
         func observe() {
-            let mode = smc.getValue("F0md") ?? -1
-            let target = smc.getValue("F0Tg") ?? -1
-            let rpm = smc.getValue("F0Ac") ?? -1
+            let mode = smc.getValue(Hardware.Key.fanMode) ?? -1
+            let target = smc.getValue(Hardware.Key.fanTarget) ?? -1
+            let rpm = smc.getValue(Hardware.Key.fanSpeed) ?? -1
             if FanReadback.matches(mode: mode, target: target, request: request) { seen = true }
-            if mode == 1 && abs(rpm - Double(request)) < 160 { spinning = true }
+            if FanMode(mode) == .forced && abs(rpm - Double(request)) < 160 { spinning = true }
             let detail = "mode=\(mode) target=\(target) rpm=\(Int(rpm)) active=\(client.active) busy=\(client.busy) \(client.message)"
             if detail != last {
                 print(String(format:"%7.3f",elapsed()),detail)
@@ -45,7 +45,7 @@ enum LiveFanCheck {
         let end = elapsed() + 1.5
         while elapsed() < end { step() }
         observe()
-        let automatic = [0.0,3.0].contains(smc.getValue("F0md") ?? -1)
+        let automatic = FanMode(smc.getValue(Hardware.Key.fanMode))?.isAutomatic == true
         print("accepted",success,"spinning",spinning,"auto restored",automatic)
         return success && automatic && (!checkMotion || spinning) ? 0 : 1
     }

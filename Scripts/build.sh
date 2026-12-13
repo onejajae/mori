@@ -26,7 +26,7 @@ if [[ "${1:-}" == test ]]; then
     compile_products "$out/FanService" "$out/Mori"
     xcrun swiftc "${base[@]}" "${ui[@]}" Tests/*.swift -o "$out/Checks"
     "$out/Checks"
-    xcrun swiftc -swift-version 5 "$out/Signer.swift" Sources/Hardware/FanContract.swift "${service_sources[@]}" Tests/Fan/*.swift -o "$out/FanChecks"
+    xcrun swiftc "${base[@]}" "${service_sources[@]}" Tests/Fan/*.swift -o "$out/FanChecks"
     "$out/FanChecks"
     ./Scripts/test-scroll.sh
     exit

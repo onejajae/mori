@@ -3,6 +3,13 @@ import Foundation
 enum FanContract {
     static let name = "local.onejajae.Mori.Fan"
     static let client = "local.onejajae.Mori"
+
+    // One missed heartbeat should time out at the client before the service lease expires.
+    static let watchdogInterval: TimeInterval = 2
+    static let heartbeatInterval: TimeInterval = 3
+    static let replyTimeout: TimeInterval = 7
+    static let leaseDuration: TimeInterval = 12
+
     static func signature(_ identifier: String) -> String {
         "identifier \"\(identifier)\" and anchor apple generic and certificate leaf = H\"\(signerHash)\""
     }
@@ -14,20 +21,9 @@ enum FanContract {
     func heartbeat(_ reply: @escaping (String) -> Void)
 }
 
-struct FanPolicy {
-    let minimum: Int
-    let maximum: Int
-    func target(_ request: Int, hottest: Double) -> Int? {
-        guard minimum >= 500, maximum > minimum, maximum <= 12000,
-              hottest.isFinite, (1..<90).contains(hottest) else { return nil }
-        guard (minimum...maximum).contains(request) else { return nil }
-        return hottest >= 80 ? maximum : request
-    }
-}
-
 enum FanReadback {
     static func matches(mode: Double?, target: Double?, request: Int) -> Bool {
-        guard mode == 1, let target, target.isFinite else { return false }
+        guard FanMode(mode) == .forced, let target, target.isFinite else { return false }
         return abs(target - Double(request)) <= 2
     }
 
@@ -46,7 +42,7 @@ struct Lease {
     var deadline: TimeInterval = 0
     mutating func renew(_ id: UUID, _ now: TimeInterval) {
         owner = id
-        deadline = now + 12
+        deadline = now + FanContract.leaseDuration
     }
     func valid(_ id: UUID, _ now: TimeInterval) -> Bool { owner == id && now < deadline }
 }

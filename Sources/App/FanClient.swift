@@ -128,7 +128,7 @@ final class FanClient: ObservableObject, @unchecked Sendable {
                 self.active = value
                 self.busy = false
                 self.timer?.invalidate()
-                self.timer = Timer(timeInterval: 3, repeats: true) { [weak self] _ in
+                self.timer = Timer(timeInterval: FanContract.heartbeatInterval, repeats: true) { [weak self] _ in
                     guard let self, !self.busy, !self.pending else { return }
                     self.pending = true
                     self.send(nil)
@@ -137,7 +137,7 @@ final class FanClient: ObservableObject, @unchecked Sendable {
             }
         }
         if let value { proxy.setTarget(value, reply: reply) } else { proxy.heartbeat(reply) }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 7) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + FanContract.replyTimeout) { [weak self] in
             guard let self, self.generation == id, self.outstanding.contains(token) else { return }
             self.fail("헬퍼 응답 시간이 초과됐습니다.", id)
         }

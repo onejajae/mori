@@ -28,7 +28,7 @@ final class Listener: NSObject, NSXPCListenerDelegate {
     }
 }
 
-guard geteuid() == 0, Hardware.model == "Mac17,2" else { exit(1) }
+guard geteuid() == 0, Hardware.supportsFanControl(Hardware.model) else { exit(1) }
 let controller = Controller.shared
 controller.start()
 let delegate = Listener()

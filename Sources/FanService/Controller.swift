@@ -3,10 +3,12 @@ import Darwin
 
 // All hardware access is serialized. The UI never writes an SMC key.
 final class Controller: @unchecked Sendable {
-    static let shared = Controller()
+    #if FAN_SERVICE
+    static let shared = Controller(device: SMC.shared)
+    #endif
     let queue = DispatchQueue(label: "Mori.Fan.Controller")
     private let timer: DispatchSourceTimer
-    private let smc = SMC.shared
+    private let smc: FanDevice
     private var lease = Lease()
     private var request = 0
     private var lastTarget = 0
@@ -15,7 +17,8 @@ final class Controller: @unchecked Sendable {
     private let time: () -> TimeInterval
     private let preferences: UserDefaults
     private var now: TimeInterval { time() }
-    init(preferences: UserDefaults = .standard, time: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }) {
+    init(device: FanDevice, preferences: UserDefaults = .standard, time: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }) {
+        self.smc = device
         self.preferences = preferences
         self.time = time
         timer = DispatchSource.makeTimerSource(queue: queue)
@@ -28,7 +31,8 @@ final class Controller: @unchecked Sendable {
         timer.resume()
     }
     private func watch() {
-        timer.schedule(deadline: .now() + 2, repeating: 2, leeway: .milliseconds(100))
+        timer.schedule(deadline: .now() + FanContract.watchdogInterval,
+                       repeating: FanContract.watchdogInterval, leeway: .milliseconds(100))
     }
     private func mark(_ active: Bool) -> Bool {
         preferences.set(active, forKey: marker)
@@ -50,14 +54,13 @@ final class Controller: @unchecked Sendable {
         if lease.owner == id { restore() }
     }
     private func desired(_ value: Int) -> Int? {
-        guard Hardware.model == "Mac17,2", smc.getValue("FNum") == 1,
-              let low = smc.getValue("F0Mn"), (500...11000).contains(low),
-              let high = smc.getValue("F0Mx"), (501...12000).contains(high),
-              let cpu = Hardware.temperatures(Hardware.cpuKeys).max(),
-              let gpu = Hardware.temperatures(Hardware.gpuKeys).max(),
-              ProcessInfo.processInfo.thermalState.rawValue < ProcessInfo.ThermalState.serious.rawValue
+        guard Hardware.supportsFanControl(smc.model), smc.getValue(Hardware.Key.fanCount) == 1,
+              let policy = FanPolicy(minimum: smc.getValue(Hardware.Key.fanMinimum), maximum: smc.getValue(Hardware.Key.fanMaximum)),
+              let cpu = Hardware.temperatures(Hardware.cpuKeys, read: smc.getValue).max(),
+              let gpu = Hardware.temperatures(Hardware.gpuKeys, read: smc.getValue).max(),
+              smc.thermalState.rawValue < ProcessInfo.ThermalState.serious.rawValue
         else { return nil }
-        return FanPolicy(minimum: Int(low), maximum: Int(high)).target(value, hottest: max(cpu,gpu))
+        return policy.target(value, hottest: max(cpu,gpu))
     }
     func change(_ value: Int, by id: UUID) -> String {
         if let other = lease.owner, other != id { return "다른 Mori 세션에서 제어 중입니다." }
@@ -67,7 +70,7 @@ final class Controller: @unchecked Sendable {
             return "센서, 온도 또는 회전 범위를 확인하세요. 수동 제어를 중단했습니다."
         }
         if lease.owner == nil {
-            guard let mode = smc.getValue("F0md"), mode == 0 || mode == 3 else {
+            guard FanMode(smc.getValue(Hardware.Key.fanMode))?.isAutomatic == true else {
                 return "기존 팬 제어 앱을 자동 모드로 바꾼 뒤 다시 시도하세요."
             }
             guard mark(true) else { return "복구 상태를 저장하지 못했습니다." }
@@ -102,7 +105,7 @@ final class Controller: @unchecked Sendable {
         if recovering { restore(); return }
         guard let id = lease.owner else { return }
         guard lease.valid(id, now), let target = desired(request),
-              FanReadback.matches(mode: smc.getValue("F0md"), target: smc.getValue("F0Tg"), request: lastTarget)
+              FanReadback.matches(mode: smc.getValue(Hardware.Key.fanMode), target: smc.getValue(Hardware.Key.fanTarget), request: lastTarget)
         else { restore(); return }
         if target != lastTarget {
             guard smc.setManualTarget(target) else { restore(); return }

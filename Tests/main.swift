@@ -7,7 +7,16 @@ func check(_ passes: Bool, _ name: String) {
     guard passes else { print("FAIL", name); exit(1) }
     checks += 1
 }
-let policy = FanPolicy(minimum: 2317, maximum: 6550)
+let policy = FanPolicy(minimum: 2317, maximum: 6550)!
+check(FanPolicy(minimum: 2317.2, maximum: 6550.9)?.limits == 2318...6550, "round limits inward")
+for (low, high) in [(499.0, 5000.0), (11001, 11500), (500, 12001), (500.1, 501.5), (.nan, 2000), (500, .infinity)] {
+    check(FanPolicy(minimum: low, maximum: high) == nil, "invalid fan limits")
+}
+check(FanMode(3)?.isAutomatic == true && FanMode(0)?.isAutomatic == true, "automatic SMC modes")
+check(FanMode(nil) == nil && FanMode(.nan) == nil && FanMode(0.1) == nil && FanMode(2) == nil, "unknown mode")
+check(FanContract.heartbeatInterval < FanContract.replyTimeout &&
+      FanContract.heartbeatInterval + FanContract.replyTimeout < FanContract.leaseDuration &&
+      FanContract.watchdogInterval < FanContract.heartbeatInterval, "watchdog, heartbeat, timeout and lease ordering")
 check(policy.target(-1, hottest: 45) == nil, "no curve mode")
 check(policy.target(2317, hottest: 55) == 2317, "hardware minimum")
 check(policy.target(6550, hottest: 55) == 6550, "hardware maximum")
@@ -113,7 +122,7 @@ check(Optional(Double.nan).celsiusText == "–" && Optional(Double.infinity).sho
 check(3500.0.formatted(SensorFormat.number(0).locale(Locale(identifier: "ko_KR"))) == "3500", "no grouped RPM digits")
 check(12.2.formatted(SensorFormat.number(1).locale(Locale(identifier: "de_DE"))) == "12,2", "localized decimal separator")
 let topology = CPUUsage.groups()
-if Hardware.model == "Mac17,2" {
+if Hardware.supportsFanControl(Hardware.model) {
     check(topology.filter { $0.value == .efficiency }.keys.sorted() == Array(0...5), "M5 efficiency cluster mapping")
     check(topology.filter { $0.value == .superCore }.keys.sorted() == Array(6...9), "M5 super cluster mapping")
 }
@@ -145,7 +154,7 @@ _ = reader.read()
 Thread.sleep(forTimeInterval: 1)
 let s = reader.read()
 print(Hardware.model, "CPU",s.cpu.show("°"),"E",s.cpuUsage.efficiency.show("%"),"S",s.cpuUsage.superCore.show("%"),"GPU",s.gpu.show("°"),s.gpuLoad.show("%"),"FAN",s.rpm.show("rpm"),s.modeText,"RAM",s.used.show(" GB",digits:1),"PWR",s.system.show(" W",digits:1),"BAT",s.battery.watts.show(" W",digits:1))
-if Hardware.model == "Mac17,2" {
+if Hardware.supportsFanControl(Hardware.model) {
     check(BatteryStatus.current() != nil && s.battery.level != nil, "IOPowerSources internal battery")
     check(SMC.shared.compatibleFanKeys(), "M5 fan key types")
     check(s.cpu != nil && s.gpu != nil && s.cpuUsage.total != nil && s.cpuUsage.efficiency != nil && s.cpuUsage.superCore != nil && s.gpuLoad != nil, "live temperatures and utilization")
@@ -158,7 +167,7 @@ for scope in [SensorScope.menuCPU, .menuGPU] {
           lightweight.system == nil && lightweight.battery.watts == nil && lightweight.mode == nil &&
           lightweight.low == nil && lightweight.target == nil, "skip dashboard-only sensors")
     check(lightweight.battery.level == 80 && lightweight.battery.bolt == .outline, "battery status without wattage")
-    if Hardware.model == "Mac17,2" {
+    if Hardware.supportsFanControl(Hardware.model) {
         check((lightweight.cpu != nil) == scope.cpu && (lightweight.gpu != nil) == scope.gpu &&
               lightweight.fanPercent != nil, "only the selected temperature group and fan")
     }
@@ -174,8 +183,8 @@ func checkDisplayCache() {
         calls.removeAll()
         return display.sample(scope: scope, now: time) { key in
             calls.append(key)
-            if key == "F0Ac" { return (rpm, false) }
-            if key == "F0Mx" { return (maximum, false) }
+            if key == Hardware.Key.fanSpeed { return (rpm, false) }
+            if key == Hardware.Key.fanMaximum { return (maximum, false) }
             if missing.contains(key) { return (nil, true) }
             if !valid {
                 if key == "Tp04" { return (nil, false) }
@@ -191,30 +200,30 @@ func checkDisplayCache() {
     let next = read(.menuCPU, 1)
     check(!calls.contains("Tp08") && calls.contains("Tp04") && calls.contains("Tp00") && calls.contains("Tp0C"),
           "cache only confirmed missing keys, retry invalid and transient readings")
-    check(!calls.contains("F0Mx") && calls.contains("F0Ac") && next.high == 6550, "stopped menu reuses valid limit")
+    check(!calls.contains(Hardware.Key.fanMaximum) && calls.contains(Hardware.Key.fanSpeed) && next.high == 6550, "stopped menu reuses valid limit")
     _ = read(.menuGPU, 2)
     check(calls.contains("Tg0U") && !calls.contains("Tp00"), "GPU discovery is independent and lazy")
     _ = read(.menuGPU, 3)
     check(!calls.contains("Tg0U"), "GPU cache")
     maximum = 6000
     rpm = 3000
-    check(read(.menuCPU, 4).fanPercent == 50 && calls.contains("F0Mx"), "spin-up rereads the limit")
+    check(read(.menuCPU, 4).fanPercent == 50 && calls.contains(Hardware.Key.fanMaximum), "spin-up rereads the limit")
     rpm = 0
     maximum = 6200
-    check(read(.overview, 5).high == 6200 && calls.contains("F0Mx"), "overview never uses cached fan limit")
+    check(read(.overview, 5).high == 6200 && calls.contains(Hardware.Key.fanMaximum), "overview never uses cached fan limit")
     rpm = nil
     maximum = nil
-    check(read(.menuCPU, 6).fanPercent == nil && calls.contains("F0Mx"), "missing RPM cannot reuse a maximum")
+    check(read(.menuCPU, 6).fanPercent == nil && calls.contains(Hardware.Key.fanMaximum), "missing RPM cannot reuse a maximum")
     rpm = 0
     maximum = 0
     check(read(.menuCPU, 7).high == nil, "invalid limit not cached")
     maximum = 6550
-    check(read(.menuCPU, 8).high == 6550 && calls.contains("F0Mx"), "retry previously missing maximum")
+    check(read(.menuCPU, 8).high == 6550 && calls.contains(Hardware.Key.fanMaximum), "retry previously missing maximum")
     missing = []
     _ = read(.menuCPU, 59)
     check(!calls.contains("Tp08"), "avoid probing missing keys before expiry")
     _ = read(.menuCPU, 60)
-    check(calls.contains("Tp08") && calls.contains("F0Mx"), "expire both caches after 60 seconds")
+    check(calls.contains("Tp08") && calls.contains(Hardware.Key.fanMaximum), "expire both caches after 60 seconds")
     _ = read(.overview, 61)
     check(calls.contains("Tp08") && calls.contains("Tg0U"), "recovered CPU and GPU keys remain available")
     missing = Set(Hardware.cpuKeys)
@@ -310,7 +319,7 @@ check(model.scope == .menuGPU && model.menu.sample.cpu == nil, "menu GPU selecti
 model.showPopup()
 RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.65))
 check(model.scope == .overview && model.popupVisible, "open dashboard overrides menu-only sensor reads")
-if Hardware.model == "Mac17,2" {
+if Hardware.supportsFanControl(Hardware.model) {
     check(model.sample.cpuUsage.total != nil && model.sample.system != nil && model.sample.used != nil,
           "active dashboard primes CPU and power even with a ten-second interval")
 }
