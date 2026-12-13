@@ -72,8 +72,15 @@ final class Controller: @unchecked Sendable {
             }
             guard mark(true) else { return "복구 상태를 저장하지 못했습니다." }
         }
-        if lease.owner == nil { watch() }
-        lease.renew(id, now)
+        // An adjustment may arrive after expiry, before the next watchdog tick.
+        // Check after the sensor reads and use the same instant for renewal.
+        let instant = now
+        if lease.owner == nil {
+            watch()
+        } else if !lease.valid(id, instant) {
+            return restore() ? "팬 제어 시간이 만료되어 자동 모드로 복귀했습니다." : "자동 복귀를 재시도하고 있습니다."
+        }
+        lease.renew(id, instant)
         request = value
         guard smc.setManualTarget(target) else {
             let reason = smc.lastFanIssue
@@ -83,11 +90,12 @@ final class Controller: @unchecked Sendable {
         return ""
     }
     func ping(_ id: UUID) -> String {
-        guard lease.valid(id, now) else {
+        let instant = now
+        guard lease.valid(id, instant) else {
             disconnect(id)
             return "안전을 위해 제어가 중단되었습니다. 팬 모드를 확인하세요."
         }
-        lease.renew(id, now)
+        lease.renew(id, instant)
         return ""
     }
     func check() {

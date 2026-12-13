@@ -94,6 +94,23 @@ c.queue.sync {
     c.check()
     check(!prefs.bool(forKey:"MoriOwnsFan") && hw.readings["F0md"] == 0, "retry on disconnect")
     check(apply() && apply(0) && hw.readings["F0md"] == 0, "manual release")
+    check(apply(3200), "start before deadline test")
+    time += 11.9
+    check(apply(3300), "an in-time adjustment renews the lease")
+    time += 12
+    check(!apply(3400) && hw.readings["F0md"] == 0 && hw.readings["F0Tg"] == 3300,
+          "an expired owner cannot adjust the fan before the next watchdog tick")
+    check(apply(3200), "start before delayed request")
+    time += 12.1
+    hw.failRestore = true
+    check(!apply(3400) && prefs.bool(forKey: "MoriOwnsFan") && hw.readings["F0Tg"] == 3200,
+          "a late request preserves recovery state on restore failure")
+    hw.failRestore = false
+    c.check()
+    check(hw.readings["F0md"] == 0 && !prefs.bool(forKey: "MoriOwnsFan"), "retry after expiry")
+    check(apply(), "start before delayed release")
+    time += 12.1
+    check(apply(0) && hw.readings["F0md"] == 0, "release is always permitted for the owner")
 }
 prefs.removePersistentDomain(forName: suite)
 print("Passed",count,"simulated fan service checks")
