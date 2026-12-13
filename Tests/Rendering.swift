@@ -4,6 +4,40 @@ import IOKit.ps
 
 @MainActor extension Checks {
     func render() {
+        run("fan mode picker") {
+            @MainActor func control(in view: NSView) -> NSSegmentedControl? {
+                if let segments = view as? NSSegmentedControl { return segments }
+                for child in view.subviews {
+                    if let segments = control(in: child) { return segments }
+                }
+                return nil
+            }
+
+            var changes: [FanControlMode?] = []
+            let size = CGSize(width: 324, height: 30)
+            for mode in [FanControlMode.automatic, .manual, nil] {
+                let selection = Binding<FanControlMode?>(get: { mode }, set: { changes.append($0) })
+                let root = FanModePicker(selection: selection).frame(width: size.width, height: size.height)
+                let host = NSHostingView(rootView: root)
+                let window = NSWindow(contentRect: CGRect(origin: .zero, size: size), styleMask: .borderless,
+                                      backing: .buffered, defer: false)
+                window.contentView = host
+                host.layoutSubtreeIfNeeded()
+                let picker = try require(control(in: host), "segmented picker")
+                check(picker.selectedSegment == (mode == .manual ? 0 : mode == .automatic ? 1 : -1),
+                      "selection follows confirmed fan mode")
+                check(picker.toolTip(forSegment: 0)?.contains("수동") == true &&
+                      picker.toolTip(forSegment: 1)?.contains("macOS") == true, "individual segment help")
+                if #available(macOS 26, *) {
+                    check(picker.frame.width == size.width, "fan control fills the card")
+                }
+                if let mode {
+                    picker.selectedSegment = mode == .automatic ? 0 : 1
+                    _ = picker.sendAction(picker.action, to: picker.target)
+                }
+            }
+            check(changes == [.manual, .automatic], "only explicit mode selections trigger requests")
+        }
         run("sensor grid") {
             let memorySample = sample()
             for width: CGFloat in [348, 378] {

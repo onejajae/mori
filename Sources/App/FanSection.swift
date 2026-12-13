@@ -63,6 +63,30 @@ struct ManualFanSlider: View {
     }
 }
 
+struct FanModePicker: View {
+    @Binding var selection: FanControlMode?
+
+    var body: some View {
+        let picker = Picker("팬 제어", selection: $selection) {
+            ForEach(FanControlMode.allCases, id: \.self) { mode in
+                Text(mode.rawValue)
+                    .frame(maxWidth: .infinity)
+                    .tag(Optional(mode))
+                    .help(mode == .manual ? "현재 회전수에서 수동 조절을 시작합니다" : "macOS가 팬 속도를 조절합니다")
+            }
+        }
+        .labelsHidden()
+        .pickerStyle(.segmented)
+        .controlSize(.large)
+
+        if #available(macOS 26, *) {
+            picker.buttonSizing(.flexible)
+        } else {
+            picker
+        }
+    }
+}
+
 struct FanSection: View {
     let model: Monitor
     private var fan: FanClient { model.fan }
@@ -98,14 +122,15 @@ struct FanSection: View {
                     .frame(height: 5).clipShape(Capsule()).overlay(.quaternary, in: Capsule())
                     .accessibilityHidden(true) // The header already announces RPM and percentage.
             }
-            NativeSegments(labels: FanControlMode.allCases.map(\.rawValue),
-                           tips: ["현재 회전수에서 수동 조절을 시작합니다", "macOS가 팬 속도를 조절합니다"],
-                           selected: selection.flatMap { FanControlMode.allCases.firstIndex(of: $0) },
-                           name: "팬 제어", enabled: canSelect) { index in
-                let mode = FanControlMode.allCases[index]
-                guard mode != selection, let rpm = mode.request(for: s) else { return }
-                fan.apply(rpm)
-            }.frame(height: 30)
+            FanModePicker(selection: Binding(
+                get: { selection },
+                set: { mode in
+                    guard canSelect, let mode, mode != selection, let rpm = mode.request(for: s) else { return }
+                    fan.apply(rpm)
+                }
+            ))
+            .frame(maxWidth: .infinity, minHeight: 30, maxHeight: 30)
+            .disabled(!canSelect)
             if selection == .manual, let limits {
                 ManualFanSlider(limits: limits, target: fan.active, apply: fan.apply)
                     .disabled(fan.busy || fan.status != .enabled)

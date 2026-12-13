@@ -15,11 +15,16 @@ import IOKit.ps
     }
     let loginItem: LoginItem
     var interval: Int {
-        didSet { store.set(interval, forKey: "interval"); schedule() }
+        didSet {
+            if !Self.intervals.contains(interval) { interval = 3 }
+            guard interval != oldValue else { return }
+            store.set(interval, forKey: "interval")
+            schedule()
+        }
     }
     @ObservationIgnored private var configuration: MenuConfiguration
     @ObservationIgnored private var pendingReset = SensorSampler.Reset.none
-    @ObservationIgnored private var timer: Timer?
+    @ObservationIgnored private var ticker: Task<Void, Never>?
     private let sampler = SensorSampler()
     @ObservationIgnored private var readTask: Task<Void, Never>?
     @ObservationIgnored private(set) var baselineRetry: Task<Void, Never>?
@@ -98,8 +103,7 @@ import IOKit.ps
         for remove in removeObservers { remove() }
         removeObservers.removeAll()
         cancelBaselineRetry()
-        timer?.invalidate()
-        timer = nil
+        stopTicker()
     }
 
     func setSleep(_ reason: SamplingState.Sleep, asleep: Bool) {
@@ -108,7 +112,7 @@ import IOKit.ps
         guard state != previous else { return }
         if asleep {
             cancelBaselineRetry()
-            timer?.invalidate()
+            stopTicker()
             // Display sleep alone never releases a manual fan lease.
             if reason == .system { fan.stop() }
         } else if canSample {
@@ -158,17 +162,30 @@ import IOKit.ps
         baselineRetry = nil
     }
 
-    func schedule() {
-        timer?.invalidate()
+    private func stopTicker() {
+        ticker?.cancel()
+        ticker = nil
+    }
+
+    private func schedule() {
+        stopTicker()
         guard canSample else { return }
         tick()
-        let t = Timer(timeInterval: Double(interval), repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.tick() }
+        let period = Duration.seconds(interval)
+        ticker = Task(priority: .utility) { [weak self] in
+            let clock = SuspendingClock()
+            var deadline = clock.now
+            while !Task.isCancelled {
+                // Stay on the original cadence and skip missed samples after a delay.
+                repeat { deadline += period } while deadline <= clock.now
+                do { try await clock.sleep(until: deadline, tolerance: .milliseconds(150)) }
+                catch { return }
+                guard let self, !Task.isCancelled else { return }
+                self.tick()
+            }
         }
-        t.tolerance = 0.15
-        RunLoop.main.add(t, forMode: .common)
-        timer = t
     }
+
     func tick(allowBaselineRetry: Bool = true) {
         guard canSample, readTask == nil else { return }
         scroll.checkAccessIfNeeded()
@@ -191,7 +208,7 @@ import IOKit.ps
                 cancelBaselineRetry()
             } else if allowBaselineRetry && baselineRetry == nil {
                 baselineRetry = Task { [weak self] in
-                    do { try await Task.sleep(for: .milliseconds(300)) } catch { return }
+                    do { try await Task.sleep(for: .milliseconds(300), clock: .suspending) } catch { return }
                     guard let self, !Task.isCancelled else { return }
                     self.baselineRetry = nil
                     guard self.scope == .overview, self.sample.cpuUsage.total == nil else { return }

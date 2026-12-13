@@ -84,6 +84,28 @@ import IOKit.ps
                 check(third.isCancelled && model.baselineRetry == nil, "finish cancels retry")
             }
         }
+        run("periodic sensor updates") {
+            try withMonitor { model in
+                model.interval = 10
+                model.start(workspaceNotifications: NotificationCenter())
+                model.showPopup()
+                waitUntil { model.sample.cpuUsage.total != nil }
+                model.sample = Sample()
+                model.interval = 1
+                waitUntil { model.sample.used != nil }
+                check(model.sample.used != nil, "interval change requests an immediate sample")
+                model.sample = Sample()
+                waitUntil { model.sample.used != nil }
+                check(model.sample.used != nil, "changing interval replaces the ten-second schedule")
+                model.setSleep(.display, asleep: true)
+                model.sample = Sample()
+                RunLoop.main.run(until: Date(timeIntervalSinceNow: 1.25))
+                check(model.sample.used == nil, "display sleep suspends periodic updates")
+                model.setSleep(.display, asleep: false)
+                waitUntil { model.sample.cpuUsage.total != nil }
+                check(model.sample.used != nil, "wake restarts sampling")
+            }
+        }
         run("sampling lifecycle") {
             try withMonitor { model in
                 let paused = try require(source(), "paused battery")
