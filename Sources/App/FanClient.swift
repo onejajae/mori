@@ -16,6 +16,7 @@ final class FanClient: ObservableObject, @unchecked Sendable {
     @Published var message = ""
     @Published var busy = false
     private let service: ServiceRegistration
+    private let makeConnection: () -> NSXPCConnection
     private let requestApproval: () -> Void
     private var awaitingApproval = false
     private var connection: NSXPCConnection?
@@ -25,9 +26,15 @@ final class FanClient: ObservableObject, @unchecked Sendable {
     private var outstanding = Set<UUID>()
 
     init(service: ServiceRegistration = SMAppService.daemon(plistName: FanContract.name + ".plist"),
+         makeConnection: @escaping () -> NSXPCConnection = {
+             let connection = NSXPCConnection(machServiceName: FanContract.name, options: .privileged)
+             connection.setCodeSigningRequirement(FanContract.signature(FanContract.name))
+             return connection
+         },
          requestApproval: @escaping () -> Void = { SMAppService.openSystemSettingsLoginItems() }) {
         self.service = service
         self.requestApproval = requestApproval
+        self.makeConnection = makeConnection
         refresh()
     }
 
@@ -91,8 +98,7 @@ final class FanClient: ObservableObject, @unchecked Sendable {
     private func open() -> NSXPCConnection {
         if let connection { return connection }
         let id = generation
-        let c = NSXPCConnection(machServiceName: FanContract.name, options: .privileged)
-        c.setCodeSigningRequirement(FanContract.signature(FanContract.name))
+        let c = makeConnection()
         c.remoteObjectInterface = NSXPCInterface(with: FanProtocol.self)
         let lost: @Sendable () -> Void = { [weak self] in
             DispatchQueue.main.async { [weak self] in self?.fail("헬퍼 연결이 종료됐습니다. 팬 모드를 확인하세요.", id) }
@@ -119,10 +125,11 @@ final class FanClient: ObservableObject, @unchecked Sendable {
             DispatchQueue.main.async { self?.fail(error.localizedDescription, id) }
         }
         guard let proxy = proxy as? FanProtocol else { fail("헬퍼에 연결할 수 없습니다.", id); return }
-        let reply: (String) -> Void = { [weak self] error in
+        let reply: FanCallback = { [weak self] code, detail in
             DispatchQueue.main.async {
                 guard let self, self.generation == id, self.outstanding.remove(token) != nil else { return }
-                if !error.isEmpty { self.fail(error, id); return }
+                let response = FanReply(rawCode: code, detail: detail)
+                if let error = response.errorMessage { self.fail(error, id); return }
                 guard let value else { self.pending = false; return }
                 if value == 0 { self.stop(); return }
                 self.active = value

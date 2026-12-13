@@ -62,18 +62,17 @@ final class Controller: @unchecked Sendable {
         else { return nil }
         return policy.target(value, hottest: max(cpu,gpu))
     }
-    func change(_ value: Int, by id: UUID) -> String {
-        if let other = lease.owner, other != id { return "다른 Mori 세션에서 제어 중입니다." }
-        if value == 0 { return restore() ? "" : "자동 복귀를 재시도하고 있습니다." }
+    func change(_ value: Int, by id: UUID) -> FanReply {
+        if let other = lease.owner, other != id { return FanReply(.otherSession) }
+        if value == 0 { return restore() ? .success : FanReply(.recoveryPending) }
         guard !recovering, let target = desired(value) else {
-            restore()
-            return "센서, 온도 또는 회전 범위를 확인하세요. 수동 제어를 중단했습니다."
+            return FanReply(restore() ? .policyDenied : .recoveryPending)
         }
         if lease.owner == nil {
             guard FanMode(smc.getValue(Hardware.Key.fanMode))?.isAutomatic == true else {
-                return "기존 팬 제어 앱을 자동 모드로 바꾼 뒤 다시 시도하세요."
+                return FanReply(.externalControl)
             }
-            guard mark(true) else { return "복구 상태를 저장하지 못했습니다." }
+            guard mark(true) else { return FanReply(.persistenceFailed) }
         }
         // An adjustment may arrive after expiry, before the next watchdog tick.
         // Check after the sensor reads and use the same instant for renewal.
@@ -81,25 +80,25 @@ final class Controller: @unchecked Sendable {
         if lease.owner == nil {
             watch()
         } else if !lease.valid(id, instant) {
-            return restore() ? "팬 제어 시간이 만료되어 자동 모드로 복귀했습니다." : "자동 복귀를 재시도하고 있습니다."
+            return FanReply(restore() ? .expired : .recoveryPending)
         }
         lease.renew(id, instant)
         request = value
         guard smc.setManualTarget(target) else {
             let reason = smc.lastFanIssue
-            return reason + (restore() ? " · 자동 모드로 복귀했습니다." : " · 자동 복귀 재시도 중입니다.")
+            return FanReply(restore() ? .targetFailed : .recoveryPending, detail: reason)
         }
         lastTarget = target
-        return ""
+        return .success
     }
-    func ping(_ id: UUID) -> String {
+    func ping(_ id: UUID) -> FanReply {
         let instant = now
         guard lease.valid(id, instant) else {
             disconnect(id)
-            return "안전을 위해 제어가 중단되었습니다. 팬 모드를 확인하세요."
+            return FanReply(recovering ? .recoveryPending : .controlStopped)
         }
         lease.renew(id, instant)
-        return ""
+        return .success
     }
     func check() {
         if recovering { restore(); return }
@@ -113,4 +112,3 @@ final class Controller: @unchecked Sendable {
         }
     }
 }
-

@@ -9,6 +9,10 @@ MainActor.assumeIsolated {
         if suite != "render" { checks.live() }
         if suite != "live" { checks.render() }
     }
-    guard ["all", "logic", "live", "render"].contains(suite) else { exit(2) }
+    if suite == "fan" || suite == "all" {
+        checks.fan()
+        checks.fanConnection()
+    }
+    guard ["all", "logic", "live", "render", "fan"].contains(suite) else { exit(2) }
     checks.finish(suite)
 }

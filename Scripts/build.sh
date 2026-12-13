@@ -37,17 +37,14 @@ if [[ "${1:-}" == test ]]; then
         shift
         if ! "$@"; then failed+=("$name"); fi
     }
-    if [[ "$suite" != scroll && "$suite" != fan ]]; then
-        xcrun swiftc "${base[@]}" "${ui[@]}" Tests/Support/*.swift Tests/*.swift -o "$out/Checks"
-        for name in logic live render; do
+    if [[ "$suite" != scroll ]]; then
+        xcrun swiftc "${base[@]}" "${ui[@]}" "${service_sources[@]}" \
+            Tests/Support/*.swift Tests/Fan/*.swift Tests/*.swift -o "$out/Checks"
+        for name in logic live render fan; do
             if [[ "$suite" == all || "$suite" == "$name" ]]; then
                 run_suite "$name" "$out/Checks" "$name"
             fi
         done
-    fi
-    if [[ "$suite" == all || "$suite" == fan ]]; then
-        xcrun swiftc "${base[@]}" "${service_sources[@]}" Tests/Support/*.swift Tests/Fan/*.swift -o "$out/FanChecks"
-        run_suite fan "$out/FanChecks"
     fi
     if [[ "$suite" == all || "$suite" == scroll ]]; then
         run_suite scroll ./Scripts/test-scroll.sh

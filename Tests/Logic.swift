@@ -30,6 +30,13 @@ import IOKit.ps
             check(!lease.valid(UUID(), 2) && lease.valid(owner, 11), "owner")
             check(!lease.valid(owner, 12), "watchdog")
         }
+        run("XPC status codes") {
+            check(FanReply(rawCode: 0, detail: nil).errorMessage == nil, "explicit success")
+            check(FanReply(rawCode: 999, detail: nil).errorMessage != nil, "fail closed on unknown status")
+            check(FanReply(.targetFailed, detail: "F0Tg").errorMessage?.contains("F0Tg") == true, "preserve device detail")
+            check(FanReply(.recoveryPending).errorMessage != FanReply(.targetFailed).errorMessage,
+                  "distinguish pending recovery from confirmed restoration")
+        }
         run("fan readback") {
             var readbacks: [Double?] = [0, nil, 0, 2317]
             check(FanReadback.wait(attempts: 6, delay: 0) {

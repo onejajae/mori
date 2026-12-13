@@ -297,7 +297,7 @@ public class SMC {
         guard rc == kIOReturnSuccess else {
             let code = firmwareResult != 0 ? String(format: "SMC 0x%02X", firmwareResult)
                                            : String(format: "IOKit 0x%08X", UInt32(bitPattern: rc))
-            return fanError("\(value.key) 쓰기 실패 (\(code))")
+            return fanError("\(value.key) (\(code))")
         }
         return true
     }
@@ -306,21 +306,21 @@ public class SMC {
         lastFanIssue = ""
         guard let policy = FanPolicy(minimum: getValue(Hardware.Key.fanMinimum), maximum: getValue(Hardware.Key.fanMaximum)),
               policy.limits.contains(rpm) else {
-            return fanError("회전수 범위 확인 실패")
+            return fanError("RPM range")
         }
         var mode = SMCVal_t(Hardware.Key.fanMode)
         var target = SMCVal_t(Hardware.Key.fanTarget)
         guard read(&mode) == kIOReturnSuccess, mode.dataSize == 1 else {
-            return fanError("팬 모드 읽기 실패 (F0md)")
+            return fanError("read \(mode.key)")
         }
         guard read(&target) == kIOReturnSuccess, target.dataSize == 4, target.dataType == "flt " else {
-            return fanError("목표 속도 읽기 실패 (F0Tg)")
+            return fanError("read \(target.key)")
         }
         if mode.bytes[0] != FanMode.forced.rawValue {
             mode.bytes[0] = FanMode.forced.rawValue
             guard writeFan(mode) else { return false }
             guard FanReadback.wait(attempts: 8, delay: 0.025, until: { FanMode(self.getValue(Hardware.Key.fanMode)) == .forced }) else {
-                return fanError("수동 전환 확인 실패 (F0md)")
+                return fanError("confirm \(mode.key)")
             }
         }
         target.bytes.replaceSubrange(0..<4, with: Float(rpm).bytes)
@@ -338,7 +338,7 @@ public class SMC {
             let value = actual.map { String(format: "%.1f", $0) } ?? "–"
             let measured = getValue(Hardware.Key.fanSpeed).map { String(format: "%.1f", $0) } ?? "–"
             let state = modeRead.map { String(format: "%.0f", $0) } ?? "–"
-            return fanError("목표 속도 확인 실패 (요청 \(rpm), 목표 \(value), 현재 \(measured) RPM, 모드 \(state))")
+            return fanError("\(target.key) requested=\(rpm) target=\(value) RPM=\(measured) mode=\(state)")
         }
         return true
     }
@@ -346,7 +346,7 @@ public class SMC {
     func useSystemFan() -> Bool {
         var mode = SMCVal_t(Hardware.Key.fanMode)
         guard read(&mode) == kIOReturnSuccess, mode.dataSize == 1 else {
-            return fanError("자동 복귀 중 팬 모드 확인 실패")
+            return fanError("restore \(mode.key)")
         }
         if FanMode(rawValue: mode.bytes[0])?.isAutomatic == true { return true }
         mode.bytes[0] = FanMode.automatic.rawValue

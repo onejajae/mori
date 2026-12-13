@@ -15,10 +15,44 @@ enum FanContract {
     }
 }
 
+// Keep the selectors distinct from the original single-string replies. An
+// unupdated helper cannot accidentally acknowledge a request as successful.
+typealias FanCallback = @Sendable (Int, String?) -> Void
+
 @objc(MoriFanProtocol) protocol FanProtocol {
-    // 0 returns control to macOS. Manual requests are bounded by the hardware RPM range.
-    func setTarget(_ request: Int, reply: @escaping (String) -> Void)
-    func heartbeat(_ reply: @escaping (String) -> Void)
+    @objc(setFanTarget:reply:) func setTarget(_ request: Int, reply: @escaping FanCallback)
+    @objc(renewFanLease:) func heartbeat(_ reply: @escaping FanCallback)
+}
+
+struct FanReply: Equatable, Sendable {
+    // Explicit wire values. The optional detail contains only a device diagnostic.
+    enum Code: Int, Sendable {
+        case success = 0
+        case otherSession = 1
+        case policyDenied = 2
+        case externalControl = 3
+        case persistenceFailed = 4
+        case expired = 5
+        case controlStopped = 6
+        case targetFailed = 7
+        case recoveryPending = 8
+        case unknown = -1
+    }
+
+    let code: Code
+    let detail: String?
+
+    init(_ code: Code, detail: String? = nil) {
+        self.code = code
+        self.detail = detail
+    }
+
+    init(rawCode: Int, detail: String?) {
+        self.init(Code(rawValue: rawCode) ?? .unknown, detail: detail)
+    }
+
+    func send(to callback: FanCallback) { callback(code.rawValue, detail) }
+    static let success = FanReply(.success)
 }
 
 enum FanReadback {
