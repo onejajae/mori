@@ -6,4 +6,12 @@ protocol ServiceRegistration {
     func unregister() throws
 }
 
-extension SMAppService: ServiceRegistration {}
+protocol FanRegistration: ServiceRegistration {
+    @MainActor func unregisterAndWait() async throws
+}
+
+extension SMAppService: FanRegistration {
+    @MainActor func unregisterAndWait() async throws {
+        try await unregister()
+    }
+}

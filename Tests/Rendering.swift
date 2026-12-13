@@ -339,14 +339,30 @@ import IOKit.ps
                 let manual = try fanMenu()
                 check(manual.items.last?.isEnabled == false, "no removal during manual control")
                 model.fan.active = 0
-                model.fan.busy = true
-                let busy = try fanMenu()
-                check(busy.items.last?.isEnabled == false, "no removal during a request")
-                model.fan.busy = false
+                var release: CheckedContinuation<Void, Never>?
+                service.unregisterHook = {
+                    await withCheckedContinuation { release = $0 }
+                }
                 let automatic = try fanMenu()
                 check(automatic.items.last?.isEnabled == true, "allow removal in auto mode")
                 automatic.performActionForItem(at: automatic.items.count - 1)
-                check(service.status == .notRegistered, "remove fake service")
+                waitUntil { release != nil }
+                check(model.fan.removing && model.fan.busy && service.status == .enabled, "wait for actual completion")
+                let busy = try fanMenu()
+                check(busy.items.last?.isEnabled == false, "no removal during a request")
+                model.fan.stop()
+                model.fan.remove()
+                check(!model.fan.prepareManualAccess() && model.fan.busy, "disconnect cannot bypass pending removal")
+                release?.resume()
+                waitUntil { !model.fan.busy }
+                check(service.removalAttempts == 1 && model.fan.status == .notRegistered && !model.fan.busy,
+                      "finish a single async removal")
+                service.status = .enabled
+                service.unregisterHook = { throw CocoaError(.fileWriteNoPermission) }
+                model.fan.remove()
+                waitUntil { !model.fan.busy }
+                check(model.fan.status == .enabled && !model.fan.message.isEmpty && !model.fan.removing,
+                      "failed removal restores controls and reports the error")
             }
         }
         run("secondary mouse button") {

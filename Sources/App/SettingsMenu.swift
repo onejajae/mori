@@ -95,7 +95,8 @@ struct SettingsMenu: View {
     private var fanAccess: some View {
         let fan = model.fan
         return Menu("팬 제어 권한") {
-            if fan.status == .requiresApproval { Text("승인 대기") }
+            if fan.removing { Text("권한 해제 중…") }
+            else if fan.status == .requiresApproval { Text("승인 대기") }
             if fan.status == .enabled || fan.status == .requiresApproval {
                 Button("시스템 설정 열기…") { SMAppService.openSystemSettingsLoginItems() }
                 Divider()

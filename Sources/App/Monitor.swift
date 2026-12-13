@@ -22,10 +22,11 @@ import IOKit.ps
     @ObservationIgnored private var timer: Timer?
     private let sampler = SensorSampler()
     @ObservationIgnored private var readTask: Task<Void, Never>?
+    @ObservationIgnored private(set) var baselineRetry: Task<Void, Never>?
     @ObservationIgnored private var state = SamplingState.idle
     @ObservationIgnored private var powerEvents: CFRunLoopSource?
     @ObservationIgnored private var batteryStatus: BatteryStatus?
-    @ObservationIgnored private var observers: [NSObjectProtocol] = []
+    @ObservationIgnored private var removeObservers: [() -> Void] = []
 
     private var canSample: Bool { state == .running }
 
@@ -48,17 +49,31 @@ import IOKit.ps
 
     static let intervals = [1, 2, 3, 5, 10]
 
-    func start() {
+    func start(workspaceNotifications nc: NotificationCenter = NSWorkspace.shared.notificationCenter) {
         guard state == .idle else { return }
         state = .running
-        let nc = NSWorkspace.shared.notificationCenter
         func observe(_ name: Notification.Name, _ reason: SamplingState.Sleep, asleep: Bool) {
-            observers.append(nc.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+            let token = nc.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.setSleep(reason, asleep: asleep) }
-            })
+            }
+            removeObservers.append { nc.removeObserver(token) }
         }
-        observe(NSWorkspace.willSleepNotification, .system, asleep: true)
-        observe(NSWorkspace.didWakeNotification, .system, asleep: false)
+        if #available(macOS 26, *) {
+            let sleep = nc.addObserver(of: NSWorkspace.self, for: .willSleep) { [weak self] _ in
+                self?.setSleep(.system, asleep: true)
+            }
+            let wake = nc.addObserver(of: NSWorkspace.self, for: .didWake) { [weak self] _ in
+                self?.setSleep(.system, asleep: false)
+            }
+            removeObservers.append {
+                nc.removeObserver(sleep)
+                nc.removeObserver(wake)
+            }
+        } else {
+            observe(NSWorkspace.willSleepNotification, .system, asleep: true)
+            observe(NSWorkspace.didWakeNotification, .system, asleep: false)
+        }
+        // The typed display messages use separate async callbacks. Preserve delivery order.
         observe(NSWorkspace.screensDidSleepNotification, .display, asleep: true)
         observe(NSWorkspace.screensDidWakeNotification, .display, asleep: false)
         // Keep the callback on the main run loop, including while the user tracks a menu.
@@ -80,8 +95,9 @@ import IOKit.ps
     private func stopObserving() {
         if let powerEvents { CFRunLoopSourceInvalidate(powerEvents) }
         powerEvents = nil
-        for observer in observers { NSWorkspace.shared.notificationCenter.removeObserver(observer) }
-        observers.removeAll()
+        for remove in removeObservers { remove() }
+        removeObservers.removeAll()
+        cancelBaselineRetry()
         timer?.invalidate()
         timer = nil
     }
@@ -91,6 +107,7 @@ import IOKit.ps
         state.set(reason, asleep: asleep)
         guard state != previous else { return }
         if asleep {
+            cancelBaselineRetry()
             timer?.invalidate()
             // Display sleep alone never releases a manual fan lease.
             if reason == .system { fan.stop() }
@@ -132,11 +149,13 @@ import IOKit.ps
 
     func hidePopup() {
         popupVisible = false
-        resetUsage()
+        cancelBaselineRetry()
+        if pendingReset == .none { pendingReset = .usage }
     }
 
-    private func resetUsage() {
-        if pendingReset == .none { pendingReset = .usage }
+    private func cancelBaselineRetry() {
+        baselineRetry?.cancel()
+        baselineRetry = nil
     }
 
     func schedule() {
@@ -168,9 +187,14 @@ import IOKit.ps
             guard request == .overview else { return }
             sample = result
             // CPU utilization needs two snapshots. Don't wait up to 10s after opening.
-            if allowBaselineRetry && result.cpuUsage.total == nil {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
-                    guard let self, self.scope == .overview, self.sample.cpuUsage.total == nil else { return }
+            if result.cpuUsage.total != nil {
+                cancelBaselineRetry()
+            } else if allowBaselineRetry && baselineRetry == nil {
+                baselineRetry = Task { [weak self] in
+                    do { try await Task.sleep(for: .milliseconds(300)) } catch { return }
+                    guard let self, !Task.isCancelled else { return }
+                    self.baselineRetry = nil
+                    guard self.scope == .overview, self.sample.cpuUsage.total == nil else { return }
                     self.tick(allowBaselineRetry: false)
                 }
             }

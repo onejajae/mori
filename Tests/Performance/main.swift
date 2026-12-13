@@ -245,10 +245,11 @@ func run() {
 
 // Optional live trial uses the real SwiftUI menu label. A separate executable
 // and inert services leave the installed app, its defaults and the fan untouched.
-struct InertService: ServiceRegistration {
+struct InertService: FanRegistration {
     var status: SMAppService.Status { .notRegistered }
     func register() throws { fatalError() }
     func unregister() throws { fatalError() }
+    func unregisterAndWait() async throws { fatalError() }
 }
 
 struct Trial {

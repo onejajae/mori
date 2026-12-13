@@ -2,11 +2,18 @@ import Foundation
 import ServiceManagement
 import IOKit.ps
 
-final class FakeRegistration: ServiceRegistration {
+final class FakeRegistration: FanRegistration {
     var status = SMAppService.Status.notRegistered
     var registrations = 0
     func register() { registrations += 1; status = .requiresApproval }
     func unregister() { status = .notRegistered }
+    var unregisterHook: (@MainActor () async throws -> Void)?
+    private(set) var removalAttempts = 0
+    @MainActor func unregisterAndWait() async throws {
+        removalAttempts += 1
+        try await unregisterHook?()
+        unregister()
+    }
 }
 
 final class FakeTap: ScrollTap {
@@ -35,6 +42,13 @@ func source(_ changes: [String: Any] = [:]) -> BatteryStatus? {
                                 loginItem: LoginItem(service: FakeRegistration()))
             defer { model.finish() }
             try body(model)
+        }
+    }
+
+    func waitUntil(_ condition: () -> Bool) {
+        let deadline = ProcessInfo.processInfo.systemUptime + 2
+        while !condition() && ProcessInfo.processInfo.systemUptime < deadline {
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01))
         }
     }
 }

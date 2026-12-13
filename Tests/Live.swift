@@ -38,6 +38,52 @@ import IOKit.ps
                 }
             }
         }
+        run("workspace events") {
+            try withMonitor { model in
+                let center = NotificationCenter()
+                model.start(workspaceNotifications: center)
+                model.interval = 10
+                model.fan.active = 3300
+                center.post(name: NSWorkspace.screensDidSleepNotification, object: NSWorkspace.shared)
+                check(model.fan.active == 3300, "display sleep leaves manual control alone")
+                center.post(name: NSWorkspace.willSleepNotification, object: NSWorkspace.shared)
+                check(model.fan.active == 0, "system sleep releases control synchronously")
+                model.configureMenu(MenuConfiguration(temperature: .gpu))
+                center.post(name: NSWorkspace.didWakeNotification, object: NSWorkspace.shared)
+                RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.10))
+                check(model.menu.configuration.temperature == .cpu, "display still asleep after system wake")
+                center.post(name: NSWorkspace.screensDidWakeNotification, object: NSWorkspace.shared)
+                waitUntil { model.menu.configuration.temperature == .gpu }
+                check(model.menu.configuration.temperature == .gpu, "resume on final wake notification")
+                model.finish()
+                model.configureMenu(MenuConfiguration(temperature: .cpu))
+                center.post(name: NSWorkspace.didWakeNotification, object: NSWorkspace.shared)
+                RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+                check(model.menu.configuration.temperature == .gpu, "late notifications do not restart sampling")
+            }
+        }
+        run("pending CPU baseline") {
+            try withMonitor { model in
+                model.interval = 10
+                model.start(workspaceNotifications: NotificationCenter())
+                model.showPopup()
+                waitUntil { model.baselineRetry != nil }
+                let first = try require(model.baselineRetry, "initial CPU retry")
+                model.hidePopup()
+                check(first.isCancelled && model.baselineRetry == nil, "dismiss cancels the old retry")
+                model.showPopup()
+                waitUntil { model.baselineRetry != nil }
+                let second = try require(model.baselineRetry, "fresh retry after reopening")
+                check(!second.isCancelled, "reopening schedules an independent retry")
+                model.setSleep(.display, asleep: true)
+                check(second.isCancelled && model.baselineRetry == nil, "display sleep cancels retry")
+                model.setSleep(.display, asleep: false)
+                waitUntil { model.baselineRetry != nil }
+                let third = try require(model.baselineRetry, "new baseline on wake")
+                model.finish()
+                check(third.isCancelled && model.baselineRetry == nil, "finish cancels retry")
+            }
+        }
         run("sampling lifecycle") {
             try withMonitor { model in
                 let paused = try require(source(), "paused battery")
@@ -84,13 +130,6 @@ import IOKit.ps
                 waitUntil { model.menu.configuration.temperature == .gpu }
                 check(model.menu.configuration.temperature == .gpu, "wake refreshes the menu")
             }
-        }
-    }
-
-    private func waitUntil(_ condition: () -> Bool) {
-        let deadline = ProcessInfo.processInfo.systemUptime + 2
-        while !condition() && ProcessInfo.processInfo.systemUptime < deadline {
-            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01))
         }
     }
 }

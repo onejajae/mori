@@ -32,7 +32,12 @@ import Foundation
                     check(!client.busy, "receive reply for \(target)")
                 }
 
-                apply(3200)
+                client.apply(3200)
+                check(client.busy, "manual request is pending")
+                client.remove()
+                check(registration.removalAttempts == 0 && !client.removing, "no removal during XPC request")
+                waitUntil { !client.busy }
+                check(!client.busy, "receive initial manual reply")
                 check(client.active == 3200 && client.message.isEmpty, "enter manual mode through XPC")
                 apply(3600)
                 check(client.active == 3600 && device.readings["F0Tg"] == 3600, "adjust on the current lease")

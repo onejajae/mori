@@ -6,8 +6,10 @@ import Observation
     var status: SMAppService.Status = .notRegistered
     var active = 0
     var message = ""
-    var busy = false
-    private let service: ServiceRegistration
+    private var sending = false
+    private(set) var removing = false
+    var busy: Bool { sending || removing }
+    private let service: FanRegistration
     private let makeConnection: () -> NSXPCConnection
     private let requestApproval: () -> Void
     @ObservationIgnored private var awaitingApproval = false
@@ -17,7 +19,7 @@ import Observation
     @ObservationIgnored private var pending = false
     @ObservationIgnored private var outstanding = Set<UUID>()
 
-    init(service: ServiceRegistration = SMAppService.daemon(plistName: FanContract.name + ".plist"),
+    init(service: FanRegistration = SMAppService.daemon(plistName: FanContract.name + ".plist"),
          makeConnection: @escaping () -> NSXPCConnection = {
              let connection = NSXPCConnection(machServiceName: FanContract.name, options: .privileged)
              connection.setCodeSigningRequirement(FanContract.signature(FanContract.name))
@@ -42,6 +44,7 @@ import Observation
     // Start registration only after a manual request. Never replay a stale RPM
     // after a user leaves the app to approve the service.
     func prepareManualAccess() -> Bool {
+        guard !removing else { return false }
         refresh()
         if status == .enabled { return true }
         if status != .requiresApproval {
@@ -68,8 +71,22 @@ import Observation
     func remove() {
         guard active == 0, !busy else { return }
         stop()
-        do { try service.unregister(); awaitingApproval = false; refresh(); message = "" }
-        catch { message = error.localizedDescription }
+        removing = true
+        Task {
+            // A sleep or disconnect may call stop() while the daemon is exiting.
+            // Keep manual access blocked until ServiceManagement reports completion.
+            defer {
+                refresh()
+                removing = false
+            }
+            do {
+                try await service.unregisterAndWait()
+                awaitingApproval = false
+                message = ""
+            } catch {
+                message = error.localizedDescription
+            }
+        }
     }
     func stop() {
         generation = UUID()
@@ -80,7 +97,7 @@ import Observation
         connection?.invalidate()
         connection = nil
         active = 0
-        busy = false
+        sending = false
     }
     private func fail(_ text: String, _ id: UUID) {
         guard id == generation else { return }
@@ -105,7 +122,7 @@ import Observation
         guard !busy, value >= 0 else { return }
         if value > 0 && !prepareManualAccess() { return }
         message = ""
-        busy = true
+        sending = true
         send(value)
     }
     func renewLease() {
@@ -132,7 +149,7 @@ import Observation
                 guard let value else { self.pending = false; return }
                 if value == 0 { self.stop(); return }
                 self.active = value
-                self.busy = false
+                self.sending = false
                 self.timer?.invalidate()
                 self.timer = Timer(timeInterval: FanContract.heartbeatInterval, repeats: true) { [weak self] _ in
                     MainActor.assumeIsolated { self?.renewLease() }
