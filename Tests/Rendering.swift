@@ -4,6 +4,34 @@ import IOKit.ps
 
 @MainActor extension Checks {
     func render() {
+        run("fan rotor animation") {
+            let view = FanRotor.RotorView(frame: CGRect(x: 0, y: 0, width: 21, height: 21))
+            let window = NSWindow(contentRect: view.frame, styleMask: .borderless, backing: .buffered, defer: false)
+            window.contentView = view
+            view.layoutSubtreeIfNeeded()
+            let blades = view.blades
+            check(blades.superlayer === view.layer && blades.mask?.contents != nil, "visible fan symbol")
+            check(blades.position == CGPoint(x: 10.5, y: 10.5), "rotate around the icon center")
+            let start = CACurrentMediaTime()
+            view.setRate(1, at: start)
+            let spin = try require(blades.animation(forKey: "rotation") as? CABasicAnimation, "fan rotation")
+            check(spin.keyPath == "transform.rotation.z" && spin.duration == 1 && spin.repeatCount.isInfinite,
+                  "one continuous revolution per second")
+            check(spin.toValue as? Double == -2 * Double.pi, "clockwise in AppKit coordinates")
+            view.setRate(1, at: start + 0.125)
+            check(blades.animation(forKey: "rotation")?.beginTime == spin.beginTime, "unchanged RPM keeps the animation")
+            view.setRate(2, at: start + 0.25)
+            let faster = try require(blades.animation(forKey: "rotation") as? CABasicAnimation, "updated speed")
+            check(faster.duration == 0.5 && faster.fromValue as? Double == -Double.pi / 2, "speed change keeps the angle")
+            view.setRate(0, at: start + 0.5)
+            check(blades.animation(forKey: "rotation") == nil && abs(blades.affineTransform().b - 1) < 0.0001,
+                  "pause at the last angle")
+            view.setRate(1, at: start + 10)
+            let resumed = try require(blades.animation(forKey: "rotation") as? CABasicAnimation, "restart")
+            check(resumed.fromValue as? Double == -1.5 * Double.pi, "resume without advancing while paused")
+            FanRotor.dismantleNSView(view, coordinator: ())
+            check(blades.animation(forKey: "rotation") == nil, "removing the rotor stops animation")
+        }
         run("fan mode picker") {
             @MainActor func control(in view: NSView) -> NSSegmentedControl? {
                 if let segments = view as? NSSegmentedControl { return segments }

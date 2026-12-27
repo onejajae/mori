@@ -1,27 +1,5 @@
 import SwiftUI
 
-struct FanRotor: View {
-    let sample: Sample
-    let visible: Bool
-    @Environment(\.accessibilityReduceMotion) private var reduced
-    @State private var motion = RotorMotion()
-    private var rate: Double {
-        RotorMotion.rate(rpm: sample.rpm, limit: sample.high, visible: visible, reduced: reduced)
-    }
-    var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: rate == 0)) { _ in
-            Image(systemName: "fanblades.fill").font(.system(size: 18))
-                .frame(width: 21, height: 21)
-                .rotationEffect(.degrees(360 * motion.turns(at: ProcessInfo.processInfo.systemUptime)))
-                .foregroundStyle(Palette.blue)
-        }
-        .onChange(of: rate, initial: true) { _, newRate in
-            motion.change(to: newRate, at: ProcessInfo.processInfo.systemUptime)
-        }
-        .accessibilityHidden(true)
-    }
-}
-
 struct ManualFanSlider: View {
     let limits: ClosedRange<Int>
     let target: Int
@@ -99,7 +77,10 @@ struct FanSection: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
             HStack(spacing: 7) {
-                FanRotor(sample: s, visible: model.popupVisible)
+                FanRotor(rpm: s.rpm, limit: s.high, visible: model.popupVisible)
+                    .frame(width: 21, height: 21)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
                 Text("팬").fontWeight(.semibold)
                 if fan.busy { ProgressView().controlSize(.small) }
                 if fan.active > 0, let target = s.target, let high = s.high,
