@@ -31,7 +31,8 @@ import IOKit.ps
     @ObservationIgnored private var state = SamplingState.idle
     @ObservationIgnored private var powerEvents: CFRunLoopSource?
     @ObservationIgnored private var batteryStatus: BatteryStatus?
-    @ObservationIgnored private var removeObservers: [() -> Void] = []
+    @ObservationIgnored private var systemObservers: [NotificationCenter.ObservationToken] = []
+    @ObservationIgnored private var removeDisplayObservers: [() -> Void] = []
 
     private var canSample: Bool { state == .running }
 
@@ -57,30 +58,23 @@ import IOKit.ps
     func start(workspaceNotifications nc: NotificationCenter = NSWorkspace.shared.notificationCenter) {
         guard state == .idle else { return }
         state = .running
-        func observe(_ name: Notification.Name, _ reason: SamplingState.Sleep, asleep: Bool) {
-            let token = nc.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.setSleep(reason, asleep: asleep) }
-            }
-            removeObservers.append { nc.removeObserver(token) }
-        }
-        if #available(macOS 26, *) {
-            let sleep = nc.addObserver(of: NSWorkspace.self, for: .willSleep) { [weak self] _ in
+        systemObservers = [
+            nc.addObserver(of: NSWorkspace.self, for: .willSleep) { [weak self] _ in
                 self?.setSleep(.system, asleep: true)
-            }
-            let wake = nc.addObserver(of: NSWorkspace.self, for: .didWake) { [weak self] _ in
+            },
+            nc.addObserver(of: NSWorkspace.self, for: .didWake) { [weak self] _ in
                 self?.setSleep(.system, asleep: false)
             }
-            removeObservers.append {
-                nc.removeObserver(sleep)
-                nc.removeObserver(wake)
-            }
-        } else {
-            observe(NSWorkspace.willSleepNotification, .system, asleep: true)
-            observe(NSWorkspace.didWakeNotification, .system, asleep: false)
-        }
+        ]
         // The typed display messages use separate async callbacks. Preserve delivery order.
-        observe(NSWorkspace.screensDidSleepNotification, .display, asleep: true)
-        observe(NSWorkspace.screensDidWakeNotification, .display, asleep: false)
+        func observeDisplay(_ name: Notification.Name, asleep: Bool) {
+            let token = nc.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.setSleep(.display, asleep: asleep) }
+            }
+            removeDisplayObservers.append { nc.removeObserver(token) }
+        }
+        observeDisplay(NSWorkspace.screensDidSleepNotification, asleep: true)
+        observeDisplay(NSWorkspace.screensDidWakeNotification, asleep: false)
         // Keep the callback on the main run loop, including while the user tracks a menu.
         powerEvents = IOPSNotificationCreateRunLoopSource({ context in
             guard let context else { return }
@@ -100,8 +94,9 @@ import IOKit.ps
     private func stopObserving() {
         if let powerEvents { CFRunLoopSourceInvalidate(powerEvents) }
         powerEvents = nil
-        for remove in removeObservers { remove() }
-        removeObservers.removeAll()
+        systemObservers.removeAll()
+        for remove in removeDisplayObservers { remove() }
+        removeDisplayObservers.removeAll()
         cancelBaselineRetry()
         stopTicker()
     }

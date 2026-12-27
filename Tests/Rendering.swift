@@ -28,9 +28,7 @@ import IOKit.ps
                       "selection follows confirmed fan mode")
                 check(picker.toolTip(forSegment: 0)?.contains("수동") == true &&
                       picker.toolTip(forSegment: 1)?.contains("macOS") == true, "individual segment help")
-                if #available(macOS 26, *) {
-                    check(picker.frame.width == size.width, "fan control fills the card")
-                }
+                check(picker.frame.width == size.width, "fan control fills the card")
                 if let mode {
                     picker.selectedSegment = mode == .automatic ? 0 : 1
                     _ = picker.sendAction(picker.action, to: picker.target)

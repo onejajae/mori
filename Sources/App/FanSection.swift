@@ -67,23 +67,17 @@ struct FanModePicker: View {
     @Binding var selection: FanControlMode?
 
     var body: some View {
-        let picker = Picker("팬 제어", selection: $selection) {
+        Picker("팬 제어", selection: $selection) {
             ForEach(FanControlMode.allCases, id: \.self) { mode in
-                Text(mode.rawValue)
+                Text(mode.rawValue).tag(mode)
                     .frame(maxWidth: .infinity)
-                    .tag(Optional(mode))
                     .help(mode == .manual ? "현재 회전수에서 수동 조절을 시작합니다" : "macOS가 팬 속도를 조절합니다")
             }
         }
         .labelsHidden()
         .pickerStyle(.segmented)
         .controlSize(.large)
-
-        if #available(macOS 26, *) {
-            picker.buttonSizing(.flexible)
-        } else {
-            picker
-        }
+        .buttonSizing(.flexible)
     }
 }
 

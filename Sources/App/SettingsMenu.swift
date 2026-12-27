@@ -45,7 +45,7 @@ struct SettingsMenu: View {
             }
             Picker("휠 한 칸 이동량", selection: $scroll.wheelStep) {
                 Text("시스템 기본").tag(0)
-                ForEach(1...30, id: \.self) { Text("\($0)줄").tag($0) }
+                ForEach(1...30, id: \.self) { Text("\($0)줄") }
             }.pickerStyle(.menu)
         } else {
             // Disabling the picker alone still leaves its parent menu openable.
@@ -53,33 +53,28 @@ struct SettingsMenu: View {
         }
     }
 
+    private func preference<Value>(_ key: ReferenceWritableKeyPath<MenuBarPreferences, Value>) -> Binding<Value> {
+        Binding(get: { preferences[keyPath: key] }, set: { value in
+            preferences[keyPath: key] = value
+            model.configureMenu(preferences.configuration)
+        })
+    }
+
     @ViewBuilder private var display: some View {
         @Bindable var model = model
-        Picker("온도 표시 기준", selection: Binding(
-            get: { preferences.menuTemperature },
-            set: {
-                preferences.menuTemperature = $0
-                model.configureMenu(preferences.configuration)
-            }
-        )) {
+        Picker("온도 표시 기준", selection: preference(\.menuTemperature)) {
             ForEach(MenuTemperature.allCases, id: \.self) { source in
-                Text(source.label).tag(source).help(source.title)
+                Text(source.label).help(source.title)
             }
         }.pickerStyle(.menu)
-        Picker("배터리 표시", selection: Binding(
-            get: { preferences.batteryPlacement },
-            set: {
-                preferences.batteryPlacement = $0
-                model.configureMenu(preferences.configuration)
-            }
-        )) {
+        Picker("배터리 표시", selection: preference(\.batteryPlacement)) {
             Text("끔").tag(nil as BatteryPosition?)
             ForEach(BatteryPosition.allCases, id: \.self) { side in
-                Text(side.label).tag(Optional(side))
+                Text(side.label).tag(side)
             }
         }.pickerStyle(.menu)
         Picker("갱신 주기", selection: $model.interval) {
-            ForEach(Monitor.intervals, id: \.self) { Text("\($0)초").tag($0) }
+            ForEach(Monitor.intervals, id: \.self) { Text("\($0)초") }
         }.pickerStyle(.menu)
     }
 
