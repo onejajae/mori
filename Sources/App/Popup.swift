@@ -3,12 +3,12 @@ import SwiftUI
 
 enum PopupLayout {
     static let size = CGSize(width: 382, height: 372)
-    static func height(manual: Bool) -> CGFloat {
+    static func minimumHeight(manual: Bool) -> CGFloat {
         manual ? 406 : size.height
     }
 
-    static func fittedHeight(_ preferred: CGFloat, in screen: CGRect) -> CGFloat {
-        min(preferred, max(1, screen.height - 10))
+    static func availableHeight(in screen: CGRect) -> CGFloat {
+        screen.isInfinite ? .infinity : max(1, screen.height - 10)
     }
 }
 
@@ -25,6 +25,11 @@ private struct PopupScreenObserver: NSViewRepresentable {
                 NotificationCenter.default.removeObserver(self, name: name, object: nil)
                 guard let window else { continue }
                 NotificationCenter.default.addObserver(self, selector: #selector(refresh), name: name, object: window)
+            }
+            let changed = NSApplication.didChangeScreenParametersNotification
+            NotificationCenter.default.removeObserver(self, name: changed, object: nil)
+            if window != nil {
+                NotificationCenter.default.addObserver(self, selector: #selector(refresh), name: changed, object: nil)
             }
             refresh()
         }
@@ -46,11 +51,11 @@ struct PopupContent: View {
     @State private var visibleFrame = CGRect.infinite
 
     var body: some View {
-        let height = PopupLayout.height(manual: model.fan.active > 0)
-        Dashboard(model: model, availableHeight: PopupLayout.fittedHeight(height, in: visibleFrame))
+        Dashboard(model: model, availableHeight: PopupLayout.availableHeight(in: visibleFrame))
             .background {
                 PopupScreenObserver { visibleFrame = $0 }.allowsHitTesting(false)
             }
+            .onChange(of: model.fan.active) { _, _ in if model.popupVisible { model.tick() } }
             .onAppear { model.showPopup() }
             .onDisappear { model.hidePopup() }
     }

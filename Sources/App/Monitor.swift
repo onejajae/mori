@@ -8,7 +8,11 @@ import IOKit.ps
     let scroll: ScrollEngine
     // MenuBarExtra retains the hidden dashboard. Keep its dependencies separate
     // so a temperature change cannot animate offscreen gauges.
-    var sample = Sample()
+    // Wait for the first sample before reporting unavailable fan limits.
+    private(set) var hasOverview = false
+    var sample = Sample() {
+        didSet { if !hasOverview { hasOverview = true } }
+    }
     let menu: MenuBarOutput
     private(set) var popupVisible = false {
         didSet { menu.setPopupVisible(popupVisible) }

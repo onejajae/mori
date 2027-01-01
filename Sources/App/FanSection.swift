@@ -111,7 +111,7 @@ struct FanSection: View {
                     .disabled(fan.status != .enabled)
                     .allowsHitTesting(!fan.busy)
             }
-            if limits == nil {
+            if limits == nil && model.hasOverview {
                 Text("팬 속도 범위를 확인할 수 없습니다.").font(.caption).foregroundStyle(Palette.dim)
             } else if fan.active == 0 && FanMode(s.mode) == .forced && !fan.busy {
                 Text("다른 앱의 팬 제어를 자동으로 전환하세요.").font(.caption).foregroundStyle(Palette.dim)
@@ -120,6 +120,5 @@ struct FanSection: View {
                 Text(fan.message).font(.caption).foregroundStyle(Palette.amber).fixedSize(horizontal: false, vertical: true)
             }
         }.surface(12)
-            .onChange(of: fan.active) { _, _ in if model.popupVisible { model.tick() } }
     }
 }

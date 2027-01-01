@@ -448,7 +448,7 @@ import IOKit.ps
                         model.sample.target = 3500
                         model.fan.active = 3500
                     }
-                    let height = PopupLayout.height(manual: manual)
+                    let height = PopupLayout.minimumHeight(manual: manual)
                     let root = Dashboard(model: model, showsCoreGroups: name.hasPrefix("cpu-groups"), availableHeight:height).background(Color(nsColor: .windowBackgroundColor))
                     let view = NSHostingView(rootView:root)
                     let frame = NSRect(x:0,y:0,width: PopupLayout.size.width,height:height)
@@ -465,6 +465,66 @@ import IOKit.ps
                     view.cacheDisplay(in:frame,to:bitmap)
                     try require(bitmap.representation(using:.png,properties:[:]), "preview png").write(to:URL(fileURLWithPath:".build/\(name).png"))
                 }
+            }
+        }
+        run("popup follows warning height") {
+            try withMonitor(manual: true) { model in
+                model.sample = sample()
+                let view = NSHostingView(rootView: Dashboard(model: model, availableHeight: 800))
+                let window = NSWindow(contentRect: NSRect(origin: .zero, size: PopupLayout.size),
+                                      styleMask: .borderless, backing: .buffered, defer: false)
+                window.contentView = view
+
+                @MainActor func scroller(_ parent: NSView) -> NSScrollView? {
+                    if let scroll = parent as? NSScrollView { return scroll }
+                    for child in parent.subviews {
+                        if let scroll = scroller(child) { return scroll }
+                    }
+                    return nil
+                }
+                @MainActor func measure(limit: CGFloat = 800, scrolls: Bool = false) -> CGFloat {
+                    view.rootView = Dashboard(model: model, availableHeight: limit)
+                    // Allow observed fan changes and the new screen limit to reach SwiftUI.
+                    RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.04))
+                    let size = view.fittingSize
+                    window.setContentSize(size)
+                    view.layoutSubtreeIfNeeded()
+                    check(size.width == PopupLayout.size.width && size.height <= limit, "respect screen bounds")
+                    let scroll = scroller(view)
+                    check((scroll != nil) == scrolls, "use scrolling only for overflow")
+                    if let scroll, let document = scroll.documentView {
+                        check(document.frame.height > scroll.contentView.bounds.height, "scrolling exposes additional content")
+                    }
+                    return size.height
+                }
+
+                let normal = measure()
+                check(normal == PopupLayout.size.height, "automatic baseline")
+                model.fan.message = "헬퍼 응답 시간이 초과됐습니다."
+                let single = measure()
+                check(single > normal, "grow for one warning")
+                model.fan.message += "\n팬 모드를 확인하세요."
+                let multiple = measure()
+                check(multiple > single, "grow for every line")
+                model.sample.mode = 1
+                let combined = measure()
+                check(combined > multiple, "external control notice and error can coexist")
+                check(measure(limit: combined) == combined, "no scrollbar at exact fit")
+                check(measure(limit: normal, scrolls: true) == normal, "cap long content on a short display")
+                model.sample.mode = 0
+                model.fan.message = ""
+                check(measure() == normal, "shrink after clearing warnings")
+                model.sample.low = nil
+                check(measure() > normal, "show unavailable limits after a real sample")
+                model.sample.low = 2317
+                model.fan.active = 3500
+                let manual = measure()
+                check(manual == PopupLayout.minimumHeight(manual: true), "manual baseline")
+                model.fan.message = String(repeating: "시스템 오류 메시지를 확인하세요. ", count: 5)
+                check(measure() > manual, "wrap a system message in manual mode")
+                check(measure(limit: 380, scrolls: true) == 380, "manual controls remain accessible on short screens")
+                model.fan.message = ""
+                check(measure() == manual, "restore manual height on a larger screen")
             }
         }
         run("popup initialization") {

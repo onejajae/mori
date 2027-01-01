@@ -283,11 +283,11 @@ import IOKit.ps
         }
         run("popup layout") {
             check(PopupLayout.size == CGSize(width: 382, height: 372), "compact dashboard size")
-            check(PopupLayout.height(manual: false) == PopupLayout.size.height, "automatic height")
-            check(PopupLayout.height(manual: true) == 406, "expand for the manual slider")
-            check(PopupLayout.fittedHeight(406, in: CGRect(x: -1280, y: 0, width: 1280, height: 390)) == 380,
+            check(PopupLayout.minimumHeight(manual: false) == PopupLayout.size.height, "automatic height")
+            check(PopupLayout.minimumHeight(manual: true) == 406, "expand for the manual slider")
+            check(PopupLayout.availableHeight(in: CGRect(x: -1280, y: 0, width: 1280, height: 390)) == 380,
                   "short displays keep all rows reachable by scrolling")
-            check(PopupLayout.fittedHeight(372, in: .infinite) == 372, "use ideal size until the window is attached")
+            check(PopupLayout.availableHeight(in: .infinite).isInfinite, "use ideal size until the window is attached")
         }
     }
 }

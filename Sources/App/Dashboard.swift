@@ -3,16 +3,24 @@ import SwiftUI
 struct Dashboard: View {
     let model: Monitor
     @State var showsCoreGroups = false
-    var availableHeight: CGFloat = PopupLayout.size.height
+    var availableHeight: CGFloat = .infinity
 
     var body: some View {
-        ScrollView {
-            Overview(model: model, showsCoreGroups: $showsCoreGroups)
-                .padding(1)
+        let minimum = PopupLayout.minimumHeight(manual: model.fan.active > 0)
+        let content = Overview(model: model, showsCoreGroups: $showsCoreGroups).padding(1)
+        // Measure the wrapped content at the full popup width. A scroller should
+        // only take space when the entire dashboard cannot fit on this screen.
+        ViewThatFits(in: .vertical) {
+            content.fixedSize(horizontal: false, vertical: true)
+                .padding(16)
+            ScrollView { content }
+                .scrollBounceBehavior(.basedOnSize)
+                .padding(16)
+                .frame(height: availableHeight.isFinite ? availableHeight : nil)
         }
-        .scrollBounceBehavior(.basedOnSize)
-        .padding(16)
-        .frame(width: PopupLayout.size.width, height: availableHeight)
+        .frame(minHeight: min(minimum, availableHeight), maxHeight: availableHeight, alignment: .top)
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(width: PopupLayout.size.width)
         .foregroundStyle(.primary)
         .font(.system(size: 13))
     }
