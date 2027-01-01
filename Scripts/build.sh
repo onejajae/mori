@@ -3,26 +3,21 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 source Scripts/build-common.sh
 case "${1:-}" in
-    test)
-        out=.build/test
-        mkdir -p "$out"
-        # Test products are never registered, launched as services or distributed.
-        printf 'let signerHash = ""\n' > "$out/Signer.swift"
-        ;;
-    "")
-        out=.build
-        ;;
+    test) out=.build/test ;;
+    "") out=.build ;;
     *) echo "Usage: $0 [test [logic|live|render|fan|scroll]]" >&2; exit 2 ;;
 esac
-compile_scroll "$out/obj"
+mkdir -p "$out"
 base=("${swiftflags[@]}" "${hardware_sources[@]}" "$out/Signer.swift")
-ui=("${ui_flags[@]}" -import-objc-header Sources/Scroll/Bridge.h "${app_sources[@]}" "${scroll_objects[@]}")
+ui=("${ui_flags[@]}" -import-objc-header Sources/Scroll/Bridge.h "${app_sources[@]}")
 compile_products() {
     xcrun swiftc "${base[@]}" -D FAN_SERVICE "${service_sources[@]}" Sources/FanService/main.swift -o "$1"
     xcrun swiftc "${base[@]}" "${ui[@]}" Sources/App/main.swift -o "$2"
 }
 
 if [[ "${1:-}" == test ]]; then
+    # Test products are never registered, launched as services or distributed.
+    printf 'let signerHash = ""\n' > "$out/Signer.swift"
     suite="${2:-all}"
     case "$suite" in
         all|logic|live|render|fan|scroll) ;;
@@ -98,9 +93,6 @@ PLIST
 {
   echo "Stats v3.1.3 • https://github.com/exelban/stats"
   cat Vendor/Stats/LICENSE
-  echo
-  echo "Scroll Reverser v2.1.1 • https://github.com/pilotmoon/Scroll-Reverser"
-  cat Vendor/Scroll/NOTICE Vendor/Scroll/LICENSE
 } > "$contents/Resources/Licenses.txt"
 xcrun swift Scripts/Icon.swift
 iconutil -c icns .build/Mori.iconset -o "$contents/Resources/Mori.icns"

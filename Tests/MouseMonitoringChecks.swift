@@ -56,6 +56,12 @@ import Foundation
                 allowed = true
                 engine.reconcile()
                 check(tap.isActive, "grant starts reversal")
+                allowed = false
+                engine.reconcile()
+                check(!tap.isActive && !engine.running, "revoking permission stops the active tap")
+                allowed = true
+                engine.reconcile()
+                check(tap.isActive && engine.running, "restoring permission resumes reversal")
                 engine.enabled = false
                 check(!tap.isActive && mouse.changed == nil, "turning off removes both observers")
                 engine.enabled = true

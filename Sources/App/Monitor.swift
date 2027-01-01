@@ -40,7 +40,7 @@ import IOKit.ps
         popupVisible ? .overview : configuration.temperature.menuScope
     }
 
-    init(store: UserDefaults = .standard, tap: ScrollTap = MouseTap(),
+    init(store: UserDefaults = .standard, tap: ScrollTap = ScrollEventTap(),
          fan: FanClient = FanClient(), loginItem: LoginItem = LoginItem()) {
         self.store = store
         self.scroll = ScrollEngine(store: store, tap: tap)

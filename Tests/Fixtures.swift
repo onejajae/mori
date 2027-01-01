@@ -18,7 +18,6 @@ final class FakeRegistration: FanRegistration {
 
 final class FakeTap: ScrollTap {
     var isActive = false
-    var wheelStep = 0
 }
 
 func source(_ changes: [String: Any] = [:]) -> BatteryStatus? {

@@ -324,34 +324,28 @@ import IOKit.ps
         run("persistent preferences") {
             try withStore { displayStore in
                 displayStore.set(-5, forKey: "interval")
-                displayStore.set(32, forKey: "wheelStep")
-                let tap = FakeTap()
-                let model = Monitor(store: displayStore, tap: tap, fan: FanClient(service: FakeRegistration()),
+                let model = Monitor(store: displayStore, tap: FakeTap(), fan: FanClient(service: FakeRegistration()),
                                     loginItem: LoginItem(service: FakeRegistration()))
                 defer { model.finish() }
-                check(model.interval == 3 && model.scroll.wheelStep == 3, "invalid defaults use safe values")
+                check(model.interval == 3, "invalid interval uses a safe value")
                 model.interval = 10
-                model.scroll.wheelStep = 12
                 check(displayStore.integer(forKey: "interval") == 10, "interval saved to injected store")
-                check(displayStore.integer(forKey: "wheelStep") == 12 && tap.wheelStep == 12, "wheel step saved and applied")
             }
         }
         run("context menu") {
             try withMonitor { model in
-                let tap = MouseTap()
-                check(tap.wheelStep == 3, "shared three-line wheel step")
+                let tap = ScrollEventTap()
                 check(!tap.isActive, "tap stays inactive in tests")
                 let menu = SettingsMenu.make(for: model)
                 check(menu.items.filter { !$0.isSeparatorItem }.map(\.title) == [
-                    "스크롤 반전", "휠 한 칸 이동량", "온도 표시 기준", "배터리 표시", "갱신 주기",
+                    "스크롤 반전", "온도 표시 기준", "배터리 표시", "갱신 주기",
                     "로그인 시 시작", "팬 제어 권한", "Mori 정보", "Mori 종료"
                 ], "all settings available directly from the secondary menu")
                 let quit = try require(menu.items.last, "quit item")
                 check(quit.action != nil && quit.keyEquivalent == "q" && quit.keyEquivalentModifierMask == .command,
                       "quit action and shortcut retained")
                 let toggle = try require(menu.items.first, "toggle item")
-                check(toggle.state == .off && menu.item(withTitle: "휠 한 칸 이동량")?.isEnabled == false,
-                      "scroll reversal off disables wheel options")
+                check(toggle.state == .off, "scroll reversal starts disabled")
                 menu.performActionForItem(at: 0)
                 check(model.scroll.enabled, "context action updates shared scroll setting")
                 // Observation updates the hosted menu on the next SwiftUI pass.
@@ -364,12 +358,7 @@ import IOKit.ps
                       "show waiting status without a mouse")
                 check((reopened.item(withTitle: "손쉬운 사용 허용…") != nil) == (model.scroll.mouseConnected && !model.scroll.trusted),
                       "offer access only when a mouse needs it")
-                let steps = try require(reopened.item(withTitle: "휠 한 칸 이동량")?.submenu, "wheel steps")
-                check(steps.items.count == 31 && steps.item(withTitle: "3줄")?.state == .on, "all wheel options")
-                steps.performActionForItem(at: 30)
-                check(model.scroll.wheelStep == 30, "last wheel option")
-                steps.performActionForItem(at: 0)
-                check(model.scroll.wheelStep == 0, "system wheel option")
+                check(reopened.item(withTitle: "휠 한 칸 이동량") == nil, "no wheel override when reversal is enabled")
                 reopened.performActionForItem(at: 0)
                 check(!model.scroll.enabled, "second action restores initial scroll setting")
             }

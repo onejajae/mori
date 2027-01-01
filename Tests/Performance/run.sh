@@ -14,10 +14,9 @@ if command -v "${RUSTC:-rustc}" >/dev/null; then
     objects+=("$out/rust.o")
     swiftflags+=(-D HAVE_RUST)
 fi
-compile_scroll "$out"
 printf '#include "Bridge.h"\n#include "Kernel.h"\n' > "$out/BridgeBench.h"
 printf 'let signerHash = ""\n' > "$out/Signer.swift"
 xcrun swiftc "${swiftflags[@]}" "${ui_flags[@]}" -I"$src" -import-objc-header "$out/BridgeBench.h" \
-    "${hardware_sources[@]}" "$out/Signer.swift" "${app_sources[@]}" "${scroll_objects[@]}" \
+    "${hardware_sources[@]}" "$out/Signer.swift" "${app_sources[@]}" \
     "$src"/*.swift "${objects[@]}" -o "$out/Bench"
 "$out/Bench" "$@"

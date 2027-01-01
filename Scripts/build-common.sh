@@ -12,17 +12,4 @@ done
 for source in Sources/FanService/*.swift; do
     [[ "$source" == */main.swift ]] || service_sources+=("$source")
 done
-ui_flags=(-IVendor/Scroll -ISources/Scroll -framework AppKit -framework IOKit -framework CoreGraphics)
-
-# Link only objects from this invocation, even after a file is removed or renamed.
-compile_scroll() {
-    local out="$1" file object
-    mkdir -p "$out"
-    scroll_objects=()
-    for file in Vendor/Scroll/*.m; do
-        object="$out/$(basename "$file" .m).o"
-        xcrun clang -arch arm64 -O2 -fobjc-arc -fmodules -IVendor/Scroll \
-            -include Sources/Scroll/Bridge.h -c "$file" -o "$object"
-        scroll_objects+=("$object")
-    done
-}
+ui_flags=(-ISources/Scroll -framework AppKit -framework IOKit -framework CoreGraphics)

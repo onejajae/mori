@@ -39,19 +39,9 @@ struct SettingsMenu: View {
                 Text("마우스 연결 대기 중")
             } else if !scroll.trusted {
                 Button("손쉬운 사용 허용…") { scroll.requestAccess() }
-            }
-            if scroll.conflict {
-                Text("Scroll Reverser 종료 필요")
-            } else if scroll.trusted && !scroll.running {
+            } else if !scroll.running {
                 Text("스크롤 반전 시작 대기 중")
             }
-            Picker("휠 한 칸 이동량", selection: $scroll.wheelStep) {
-                Text("시스템 기본").tag(0)
-                ForEach(1...30, id: \.self) { Text("\($0)줄") }
-            }.pickerStyle(.menu)
-        } else {
-            // Disabling the picker alone still leaves its parent menu openable.
-            Text("휠 한 칸 이동량")
         }
     }
 
