@@ -6,9 +6,14 @@ import Observation
     var status: SMAppService.Status = .notRegistered
     var active = 0
     var message = ""
-    private var sending = false
+    private var pendingTarget: Int?
     private(set) var removing = false
-    var busy: Bool { sending || removing }
+    var busy: Bool { pendingTarget != nil || removing }
+    // Keep the slider where the user left it while the helper confirms the change.
+    var sliderTarget: Int {
+        guard active > 0, let pendingTarget, pendingTarget > 0 else { return active }
+        return pendingTarget
+    }
     private let service: FanRegistration
     private let makeConnection: () -> NSXPCConnection
     private let requestApproval: () -> Void
@@ -16,7 +21,7 @@ import Observation
     @ObservationIgnored private var connection: NSXPCConnection?
     @ObservationIgnored private var timer: Timer?
     @ObservationIgnored private var generation = UUID()
-    @ObservationIgnored private var pending = false
+    @ObservationIgnored private var heartbeatPending = false
     @ObservationIgnored private var outstanding = Set<UUID>()
 
     init(service: FanRegistration = SMAppService.daemon(plistName: FanContract.name + ".plist"),
@@ -93,11 +98,11 @@ import Observation
         outstanding.removeAll()
         timer?.invalidate()
         timer = nil
-        pending = false
+        heartbeatPending = false
         connection?.invalidate()
         connection = nil
         active = 0
-        sending = false
+        pendingTarget = nil
     }
     private func fail(_ text: String, _ id: UUID) {
         guard id == generation else { return }
@@ -122,12 +127,12 @@ import Observation
         guard !busy, value >= 0 else { return }
         if value > 0 && !prepareManualAccess() { return }
         message = ""
-        sending = true
+        pendingTarget = value
         send(value)
     }
     func renewLease() {
-        guard active > 0, !busy, !pending else { return }
-        pending = true
+        guard active > 0, !busy, !heartbeatPending else { return }
+        heartbeatPending = true
         send(nil)
     }
 
@@ -146,10 +151,10 @@ import Observation
                 guard let self, self.generation == id, self.outstanding.remove(token) != nil else { return }
                 let response = FanReply(rawCode: code, detail: detail)
                 if let error = response.errorMessage { self.fail(error, id); return }
-                guard let value else { self.pending = false; return }
+                guard let value else { self.heartbeatPending = false; return }
                 if value == 0 { self.stop(); return }
                 self.active = value
-                self.sending = false
+                self.pendingTarget = nil
                 self.timer?.invalidate()
                 self.timer = Timer(timeInterval: FanContract.heartbeatInterval, repeats: true) { [weak self] _ in
                     MainActor.assumeIsolated { self?.renewLease() }

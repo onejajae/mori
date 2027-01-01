@@ -29,7 +29,7 @@ struct RotorMotion {
     static func rate(rpm: Double?, limit: Double?, visible: Bool, reduced: Bool) -> Double {
         guard visible, !reduced, let rpm, rpm.isFinite, rpm > 0,
               let limit, limit.isFinite, limit > 0 else { return 0 }
-        return 2 * min(rpm / limit, 1)
+        return 3 * min(rpm / limit, 1)
     }
 
     func turns(at time: Double) -> Double {

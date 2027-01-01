@@ -39,10 +39,18 @@ import Foundation
                 waitUntil { !client.busy }
                 check(!client.busy, "receive initial manual reply")
                 check(client.active == 3200 && client.message.isEmpty, "enter manual mode through XPC")
-                apply(3600)
-                check(client.active == 3600 && device.readings["F0Tg"] == 3600, "adjust on the current lease")
-                apply(0)
-                check(client.active == 0 && device.readings["F0md"] == 0, "release through XPC")
+                client.apply(3600)
+                check(client.busy && client.active == 3200 && client.sliderTarget == 3600,
+                      "display the requested RPM while keeping the confirmed speed")
+                client.apply(3800)
+                check(client.sliderTarget == 3600, "ignore overlapping adjustments")
+                waitUntil { !client.busy }
+                check(client.active == 3600 && client.sliderTarget == 3600 && device.readings["F0Tg"] == 3600,
+                      "adjust on the current lease")
+                client.apply(0)
+                check(client.busy && client.sliderTarget == 3600, "keep the slider steady until automatic mode is confirmed")
+                waitUntil { !client.busy }
+                check(client.active == 0 && client.sliderTarget == 0 && device.readings["F0md"] == 0, "release through XPC")
                 apply(3100)
                 device.time += FanContract.leaseDuration
                 client.renewLease()

@@ -68,7 +68,7 @@ struct FanSection: View {
     }
     private var selection: FanControlMode? { FanControlMode.selected(for: s, active: fan.active) }
     private var canSelect: Bool {
-        if fan.busy { return false }
+        if fan.removing { return false }
         if fan.active > 0 { return true }
         return limits != nil && selection != nil &&
             FanControlMode.manual.request(for: s) != nil
@@ -82,7 +82,6 @@ struct FanSection: View {
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
                 Text("팬").fontWeight(.semibold)
-                if fan.busy { ProgressView().controlSize(.small) }
                 if fan.active > 0, let target = s.target, let high = s.high,
                    Double(fan.active) < high - 2, target >= high - 2 {
                     Text("고온 보호 작동 중").font(.caption).foregroundStyle(Palette.amber)
@@ -106,9 +105,11 @@ struct FanSection: View {
             ))
             .frame(maxWidth: .infinity, minHeight: 30, maxHeight: 30)
             .disabled(!canSelect)
+            .allowsHitTesting(!fan.busy)
             if selection == .manual, let limits {
-                ManualFanSlider(limits: limits, target: fan.active, apply: fan.apply)
-                    .disabled(fan.busy || fan.status != .enabled)
+                ManualFanSlider(limits: limits, target: fan.sliderTarget, apply: fan.apply)
+                    .disabled(fan.status != .enabled)
+                    .allowsHitTesting(!fan.busy)
             }
             if limits == nil {
                 Text("팬 속도 범위를 확인할 수 없습니다.").font(.caption).foregroundStyle(Palette.dim)

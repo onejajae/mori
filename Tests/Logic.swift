@@ -68,9 +68,13 @@ import IOKit.ps
             check(FanControlMode.selected(for: fanSample, active: 3500) == .manual, "manual selection")
         }
         run("rotor motion") {
-            for (rpm,visible,reduced,expected) in [(0.0,true,false,0.0),(3275,true,false,1),(6550,true,false,2),
-                                                  (5000,false,false,0),(6000,true,true,0)] {
-                check(RotorMotion.rate(rpm:rpm,limit:6550,visible:visible,reduced:reduced) == expected, "fan animation speed")
+            for (rpm, visible, reduced, expected) in [
+                (0.0, true, false, 0.0), (1637.5, true, false, 0.75), (3275, true, false, 1.5),
+                (4912.5, true, false, 2.25), (6550, true, false, 3), (6700, true, false, 3),
+                (6550, false, false, 0), (6550, true, true, 0)
+            ] {
+                check(RotorMotion.rate(rpm: rpm, limit: 6550, visible: visible, reduced: reduced) == expected,
+                      "fan animation speed at \(rpm) RPM")
             }
             var motion = RotorMotion()
             motion.change(to: 1, at: 0)
