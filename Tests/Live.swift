@@ -21,7 +21,9 @@ import IOKit.ps
             print(Hardware.model, "CPU",s.cpu.show("°"),"E",s.cpuUsage.efficiency.show("%"),"S",s.cpuUsage.superCore.show("%"),"GPU",s.gpu.show("°"),s.gpuLoad.show("%"),"FAN",s.rpm.show("rpm"),s.modeText,"RAM",s.used.show(" GB",digits:1),"PWR",s.system.show(" W",digits:1),"BAT",s.battery.watts.show(" W",digits:1))
             if Hardware.supportsFanControl(Hardware.model) {
                 check(BatteryStatus.current() != nil && s.battery.level != nil, "IOPowerSources internal battery")
-                check(SMC().compatibleFanKeys(), "M5 fan key types")
+                let bus = SMCClient()
+                check(bus.getValue(Hardware.Key.fanCount) == 1 && bus.getValue(Hardware.Key.fanTarget) != nil &&
+                      FanMode(bus.getValue(Hardware.Key.fanMode)) != nil, "M5 fan key types")
                 check(s.cpu != nil && s.gpu != nil && s.cpuUsage.total != nil && s.cpuUsage.efficiency != nil && s.cpuUsage.superCore != nil && s.gpuLoad != nil, "live temperatures and utilization")
                 check(s.rpm != nil && s.high != nil && s.low != nil && s.mode != nil, "live fan")
                 check(s.system != nil && s.battery.watts != nil && s.used != nil, "live power and memory")

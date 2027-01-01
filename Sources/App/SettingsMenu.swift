@@ -33,7 +33,7 @@ struct SettingsMenu: View {
     @ViewBuilder private var scrolling: some View {
         @Bindable var scroll = model.scroll
         Toggle("스크롤 반전", isOn: $scroll.enabled)
-            .help("트랙패드 제외")
+            .help("일반 마우스 휠은 한 칸에 3줄씩 이동합니다. 트랙패드는 그대로 사용합니다.")
         if scroll.enabled {
             if !scroll.mouseConnected {
                 Text("마우스 연결 대기 중")
@@ -45,24 +45,18 @@ struct SettingsMenu: View {
         }
     }
 
-    private func preference<Value>(_ key: ReferenceWritableKeyPath<MenuBarPreferences, Value>) -> Binding<Value> {
-        Binding(get: { preferences[keyPath: key] }, set: { value in
-            preferences[keyPath: key] = value
+    private var temperature: Binding<MenuTemperature> {
+        Binding(get: { preferences.menuTemperature }, set: { next in
+            preferences.menuTemperature = next
             model.configureMenu(preferences.configuration)
         })
     }
 
     @ViewBuilder private var display: some View {
         @Bindable var model = model
-        Picker("온도 표시 기준", selection: preference(\.menuTemperature)) {
+        Picker("온도 표시 기준", selection: temperature) {
             ForEach(MenuTemperature.allCases, id: \.self) { source in
                 Text(source.label).help(source.title)
-            }
-        }.pickerStyle(.menu)
-        Picker("배터리 표시", selection: preference(\.batteryPlacement)) {
-            Text("끔").tag(nil as BatteryPosition?)
-            ForEach(BatteryPosition.allCases, id: \.self) { side in
-                Text(side.label).tag(side)
             }
         }.pickerStyle(.menu)
         Picker("갱신 주기", selection: $model.interval) {

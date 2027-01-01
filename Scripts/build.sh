@@ -33,7 +33,7 @@ if [[ "${1:-}" == test ]]; then
         if ! "$@"; then failed+=("$name"); fi
     }
     if [[ "$suite" != scroll ]]; then
-        xcrun swiftc "${base[@]}" "${ui[@]}" "${service_sources[@]}" \
+        xcrun swiftc "${base[@]}" -D SMC_TESTS "${ui[@]}" "${service_sources[@]}" \
             Tests/Support/*.swift Tests/Fan/*.swift Tests/*.swift -o "$out/Checks"
         for name in logic live render fan; do
             if [[ "$suite" == all || "$suite" == "$name" ]]; then
@@ -90,10 +90,8 @@ cat > "$contents/Library/LaunchDaemons/$helper.plist" <<PLIST
 <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
 </dict></plist>
 PLIST
-{
-  echo "Stats v3.1.3 • https://github.com/exelban/stats"
-  cat Vendor/Stats/LICENSE
-} > "$contents/Resources/Licenses.txt"
+# Clear the obsolete bundled notice when rebuilding an existing app in place.
+rm -f "$contents/Resources/Licenses.txt"
 xcrun swift Scripts/Icon.swift
 iconutil -c icns .build/Mori.iconset -o "$contents/Resources/Mori.icns"
 compile_products "$contents/Library/LaunchServices/$helper" "$contents/MacOS/Mori"

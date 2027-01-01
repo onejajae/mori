@@ -3,7 +3,7 @@ export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Develope
 export MACOSX_DEPLOYMENT_TARGET=26.0
 
 swiftflags=(-target "arm64-apple-macos$MACOSX_DEPLOYMENT_TARGET" -O -whole-module-optimization -swift-version 6)
-hardware_sources=(Vendor/Stats/smc.swift Sources/Hardware/*.swift)
+hardware_sources=(Sources/Hardware/*.swift)
 app_sources=(Sources/Scroll/*.swift)
 service_sources=()
 for source in Sources/App/*.swift; do

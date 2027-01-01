@@ -21,10 +21,17 @@ enum Hardware {
         static let adapterPower = "PDTR"
     }
 
-    // Stats v3.1.3 Modules/Sensors/values.swift, M5 thermal zones.
-    static let cpuKeys = ["Tp00","Tp04","Tp08","Tp0C","Tp0G","Tp0K","Tp0O","Tp0R","Tp0U",
-                          "Tp0X","Tp0a","Tp0d","Tp0g","Tp0j","Tp0m","Tp0p","Tp0u","Tp0y"]
-    static let gpuKeys = ["Tg0U","Tg0X","Tg0d","Tg0g","Tg0j","Tg1Y","Tg1c","Tg1g"]
+    // All readable float temperature channels in the Tp and Tg banks of
+    // Mac17,2, measured via the SMC key index. Avoid a full scan on each launch.
+    static let cpuKeys = [
+        "Tp00", "Tp04", "Tp0C", "Tp0G", "Tp0O", "Tp0R", "Tp0X", "Tp0a",
+        "Tp0p", "Tp0u", "Tp0y", "Tp12", "Tp16", "Tp1E"
+    ]
+    static let gpuKeys = [
+        "Tg04", "Tg0C", "Tg0G", "Tg0K", "Tg0O", "Tg0R", "Tg0U", "Tg0X",
+        "Tg0d", "Tg0g", "Tg0j", "Tg0m", "Tg0p", "Tg12", "Tg16", "Tg1A",
+        "Tg1I", "Tg1M", "Tg1Y", "Tg1c", "Tg1g", "Tg1o", "Tg1s"
+    ]
     static let temperatureRange = 1.0...128.0
 
     static func temperatures(_ keys: [String], read: (String) -> Double?) -> [Double] {

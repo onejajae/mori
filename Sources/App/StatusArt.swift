@@ -121,19 +121,17 @@ import CoreText
         return image
     }
 
-    // Stats 3.1.3, StackWidget.drawTwoRows, with monospaced digits disabled.
+    // Use proportional digits so temperatures and fan percentages fit the menu bar.
     static let sensorFont = NSFont.systemFont(ofSize: 10, weight: .light)
 
-    static func image(_ metrics: [Metric], _ sample: Sample) -> NSImage {
-        let rows = metrics.filter { $0 != .battery }.map { $0.display(sample).1 as NSString }
-        let battery = metrics.contains(.battery) ? batteryIcon(sample.battery, inside: true) : nil
-        let batteryLeft = metrics.first == .battery
-        let paired = !rows.isEmpty && battery != nil
-        // Leave the outside spacing to MenuBarAgent. Reserve half-point precision
-        // for the 2× status bar, including the terminal's transparent half point.
-        let width: CGFloat = paired ? 51.5 : 28
-        let iconX: CGFloat = paired ? (batteryLeft ? 0 : width - batterySize.width) : 1
-        let textLimit: CGFloat = paired ? 22.5 : 26
+    static func image(_ sample: Sample, configuration: MenuConfiguration) -> NSImage {
+        let readings = configuration.readings(sample)
+        let rows = [readings.temperature as NSString, readings.fan as NSString]
+        let battery = batteryIcon(sample.battery, inside: true)
+        // Reserve half-point precision for the terminal's transparent edge at 2×.
+        let width: CGFloat = 51.5
+        let iconX = width - batterySize.width
+        let textLimit: CGFloat = 22.5
         let style: [NSAttributedString.Key: Any] = [.font: sensorFont, .foregroundColor: NSColor.white]
         let lines = rows.map { value -> NSAttributedString in
             var attributes = style
@@ -146,16 +144,13 @@ import CoreText
         // Keep the two rows on one axis. Wider readings can use the inner gap
         // without moving the battery or changing the length of the status item.
         let widest = lines.map { $0.size().width }.max() ?? 0
-        let offset: CGFloat = max(8.25, (widest - 0.7) / 2)
-        let center = paired ? (batteryLeft ? width - offset : offset) : width / 2
+        let center = max(8.25, (widest - 0.7) / 2)
         let image = NSImage(size: NSSize(width: width, height: 22), flipped: true) { _ in
             for (index, line) in lines.enumerated() {
                 line.draw(at: NSPoint(x: center - line.size().width / 2, y: CGFloat(index) * 9))
             }
-            if let battery {
-                let rect = CGRect(x: iconX, y: (22 - battery.size.height) / 2, width: battery.size.width, height: battery.size.height)
-                battery.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
-            }
+            let rect = CGRect(origin: CGPoint(x: iconX, y: (22 - battery.size.height) / 2), size: battery.size)
+            battery.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
             return true
         }
         image.isTemplate = true

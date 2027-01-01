@@ -2,7 +2,12 @@ import AppKit
 
 let checks = Checks()
 let suite = CommandLine.arguments.dropFirst().first ?? "all"
-if suite == "logic" || suite == "all" { checks.logic() }
+if suite == "logic" || suite == "all" {
+    checks.logic()
+    #if SMC_TESTS
+    checks.smc()
+    #endif
+}
 if suite == "live" || suite == "render" || suite == "all" {
     NSApplication.shared.setActivationPolicy(.prohibited)
     if suite != "render" { checks.live() }

@@ -1,20 +1,18 @@
 import SwiftUI
 
-// Compare just what the two rows and optional battery icon draw. The sensor
+// Compare just what the two rows and battery icon draw. The sensor
 // name and battery status belong to the tooltip, not the image.
 struct MenuPixels: Equatable {
     let degrees: Double?
     let fan: Double?
-    let placement: BatteryPosition?
     let level: Int?
     let bolt: Battery.Bolt
 
     init(_ sample: Sample, configuration: MenuConfiguration) {
-        let temperature = configuration.temperature == .cpu ? sample.cpu : sample.gpu
+        let temperature = configuration.temperature.value(in: sample)
         degrees = temperature.flatMap { $0.isFinite ? $0.rounded(.toNearestOrEven) : nil }
         fan = sample.fanPercent?.rounded(.toNearestOrEven)
-        placement = configuration.battery
-        level = placement == nil ? nil : sample.battery.level
+        level = sample.battery.level
         bolt = level == nil ? .none : sample.battery.bolt
     }
 }
@@ -33,30 +31,20 @@ struct MenuPixels: Equatable {
         let initial = Sample()
         self.configuration = configuration
         sample = initial
-        let metrics = configuration.orderedMetrics
-        image = StatusArt.image(metrics, initial)
-        details = Self.description(metrics, initial)
-    }
-
-    private static func description(_ metrics: [Metric], _ sample: Sample) -> String {
-        metrics.map { metric in
-            let state = metric == .battery ? " (" + sample.battery.state + ")" : ""
-            return metric.label + " " + metric.display(sample).1 + state
-        }.joined(separator: "  ·  ")
+        image = StatusArt.image(initial, configuration: configuration)
+        details = configuration.description(initial)
     }
 
     @discardableResult
     func update(_ next: Sample, configuration newConfig: MenuConfiguration) -> Bool {
         let redraw = MenuPixels(next, configuration: newConfig) != MenuPixels(sample, configuration: configuration)
-        let describe = redraw || configuration.temperature != newConfig.temperature ||
-            (newConfig.battery != nil && sample.battery.state != next.battery.state)
+        let describe = redraw || configuration != newConfig || sample.battery.state != next.battery.state
         sample = next
         configuration = newConfig
         guard describe else { return false }
 
-        let metrics = newConfig.orderedMetrics
-        if redraw { image = StatusArt.image(metrics, next) }
-        let text = Self.description(metrics, next)
+        if redraw { image = StatusArt.image(next, configuration: newConfig) }
+        let text = newConfig.description(next)
         if text != details {
             details = text
             updateHelp()

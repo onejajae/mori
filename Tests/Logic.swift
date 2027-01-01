@@ -197,7 +197,10 @@ import IOKit.ps
         }
         run("display sensor cache") {
             var display = DisplaySensors()
-            var missing = Set(["Tp08", "Tg0U"])
+            let zeroCPU = Hardware.cpuKeys[0], transientCPU = Hardware.cpuKeys[1]
+            let absentCPU = Hardware.cpuKeys[2], invalidCPU = Hardware.cpuKeys[3]
+            let absentGPU = Hardware.gpuKeys[0]
+            var missing = Set([absentCPU, absentGPU])
             var calls = [String]()
             var rpm: Double? = 0
             var maximum: Double? = 6550
@@ -210,24 +213,24 @@ import IOKit.ps
                     if key == Hardware.Key.fanMaximum { return (maximum, false) }
                     if missing.contains(key) { return (nil, true) }
                     if !valid {
-                        if key == "Tp04" { return (nil, false) }
-                        if key == "Tp00" { return (0, false) }
-                        if key == "Tp0C" { return (.nan, false) }
+                        if key == transientCPU { return (nil, false) }
+                        if key == zeroCPU { return (0, false) }
+                        if key == invalidCPU { return (.nan, false) }
                     }
                     return (40, false)
                 }
             }
             let first = read(.menuCPU, 0)
-            check(first.cpu == 40 && first.fanPercent == 0 && calls.count == 20, "initial display probe")
+            check(first.cpu == 40 && first.fanPercent == 0 && calls.count == Hardware.cpuKeys.count + 2, "initial display probe")
             valid = true
             let next = read(.menuCPU, 1)
-            check(!calls.contains("Tp08") && calls.contains("Tp04") && calls.contains("Tp00") && calls.contains("Tp0C"),
+            check(!calls.contains(absentCPU) && calls.contains(transientCPU) && calls.contains(zeroCPU) && calls.contains(invalidCPU),
                   "cache only confirmed missing keys, retry invalid and transient readings")
             check(!calls.contains(Hardware.Key.fanMaximum) && calls.contains(Hardware.Key.fanSpeed) && next.high == 6550, "stopped menu reuses valid limit")
             _ = read(.menuGPU, 2)
-            check(calls.contains("Tg0U") && !calls.contains("Tp00"), "GPU discovery is independent and lazy")
+            check(calls.contains(absentGPU) && !calls.contains(zeroCPU), "GPU discovery is independent and lazy")
             _ = read(.menuGPU, 3)
-            check(!calls.contains("Tg0U"), "GPU cache")
+            check(!calls.contains(absentGPU), "GPU cache")
             maximum = 6000
             rpm = 3000
             check(read(.menuCPU, 4).fanPercent == 50 && calls.contains(Hardware.Key.fanMaximum), "spin-up rereads the limit")
@@ -244,66 +247,39 @@ import IOKit.ps
             check(read(.menuCPU, 8).high == 6550 && calls.contains(Hardware.Key.fanMaximum), "retry previously missing maximum")
             missing = []
             _ = read(.menuCPU, 59)
-            check(!calls.contains("Tp08"), "avoid probing missing keys before expiry")
+            check(!calls.contains(absentCPU), "avoid probing missing keys before expiry")
             _ = read(.menuCPU, 60)
-            check(calls.contains("Tp08") && calls.contains(Hardware.Key.fanMaximum), "expire both caches after 60 seconds")
+            check(calls.contains(absentCPU) && calls.contains(Hardware.Key.fanMaximum), "expire both caches after 60 seconds")
             _ = read(.overview, 61)
-            check(calls.contains("Tp08") && calls.contains("Tg0U"), "recovered CPU and GPU keys remain available")
+            check(calls.contains(absentCPU) && calls.contains(absentGPU), "recovered CPU and GPU keys remain available")
             missing = Set(Hardware.cpuKeys)
             check(read(.menuCPU, 62).cpu == nil, "unavailable temperature is not zero")
             missing = []
             display = DisplaySensors()
-            check(read(.menuCPU, 63).cpu == 40 && calls.count == 20, "wake forces fresh discovery")
+            check(read(.menuCPU, 63).cpu == 40 && calls.count == Hardware.cpuKeys.count + 2, "wake forces fresh discovery")
         }
         run("preferences") {
             try withStore { displayStore in
                 check(MenuTemperature.allCases == [.cpu,.gpu], "CPU and GPU are the only temperature choices")
                 let fresh = MenuBarPreferences(store: displayStore)
-                check(fresh.menuTemperature == .cpu && fresh.batteryPlacement == .right, "new display defaults")
-                displayStore.set(["cpu", "fan"], forKey: "metrics")
-                check(MenuBarPreferences(store: displayStore).batteryPlacement == nil, "legacy metrics preserve a hidden battery")
-                displayStore.set(true, forKey: "showBattery")
-                displayStore.set("왼쪽", forKey: "batteryPosition")
+                check(fresh.menuTemperature == .cpu, "default menu temperature")
                 displayStore.set("higher", forKey: "menuTemperature")
                 let preferences = MenuBarPreferences(store: displayStore)
-                check(preferences.batteryPlacement == .left && preferences.menuTemperature == .cpu &&
-                      displayStore.string(forKey: "menuTemperature") == "cpu", "migrate the removed temperature choice without touching battery settings")
-                preferences.batteryPlacement = .left
-                preferences.batteryPlacement = nil
-                check(!preferences.showBattery && preferences.batteryPlacement == nil && preferences.batteryPosition == .left,
-                      "off preserves the last battery position")
-                preferences.batteryPlacement = .right
-                check(preferences.showBattery && preferences.batteryPlacement == .right &&
-                      displayStore.string(forKey: "batteryPosition") == BatteryPosition.right.rawValue &&
-                      displayStore.bool(forKey: "showBattery"), "selecting a side reuses saved battery preferences")
+                check(preferences.menuTemperature == .cpu && displayStore.string(forKey: "menuTemperature") == "cpu",
+                      "migrate the removed temperature choice")
                 preferences.menuTemperature = .gpu
-                let restored = MenuBarPreferences(store: displayStore)
-                check(restored.menuTemperature == .gpu && restored.batteryPlacement == .right, "AppStorage survives relaunch")
-                check(displayStore.string(forKey:"menuTemperature") == "gpu", "GPU selection saved")
-            }
-        }
-        for (old, side, key) in [("왼쪽", BatteryPosition.left, "left"), ("오른쪽", .right, "right")] {
-            run("battery migration " + key) {
-                try withStore { store in
-                    store.set(old, forKey: "batteryPosition")
-                    store.set(false, forKey: "showBattery")
-                    let first = MenuBarPreferences(store: store)
-                    check(first.batteryPlacement == nil && first.batteryPosition == side, "keep a hidden position")
-                    check(store.string(forKey: "batteryPosition") == key, "persist a stable identifier")
-                    first.showBattery = true
-                    check(MenuBarPreferences(store: store).batteryPlacement == side, "read the migrated position")
-                    check(side.label == old, "retain the Korean option label")
-                }
+                check(MenuBarPreferences(store: displayStore).menuTemperature == .gpu, "AppStorage survives relaunch")
+                check(displayStore.string(forKey: "menuTemperature") == "gpu", "GPU selection saved")
             }
         }
         run("temperature selection") {
             var fixture = Sample()
             fixture.gpu = 78
             fixture.cpu = nil
-            check(MenuTemperature.cpu.metric.display(fixture).1 == "–", "no GPU fallback")
+            check(MenuTemperature.cpu.value(in: fixture) == nil, "no GPU fallback")
             fixture.gpu = nil
             fixture.cpu = 45
-            check(MenuTemperature.gpu.metric.display(fixture).1 == "–", "no CPU fallback")
+            check(MenuTemperature.gpu.value(in: fixture) == nil, "no CPU fallback")
         }
         run("popup layout") {
             check(PopupLayout.size == CGSize(width: 382, height: 372), "compact dashboard size")

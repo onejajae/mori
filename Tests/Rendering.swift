@@ -135,18 +135,20 @@ import IOKit.ps
                   "battery state can change without a new icon")
             reading.battery = Battery(status: charged)
             check(output.update(reading, configuration: gpu) && output.image !== first, "bolt change redraws immediately")
-            let hidden = MenuConfiguration(temperature: .gpu, battery: nil)
-            check(output.update(reading, configuration: hidden), "hide the battery")
             reading.battery = Battery(status: unplugged)
-            check(!output.update(reading, configuration: hidden) && !output.details.contains("배터리"), "ignore hidden battery updates")
+            check(output.update(reading, configuration: gpu) && output.details.contains("배터리 사용 중"),
+                  "unplugging redraws the visible battery and updates its description")
+            reading.battery.level = 79
+            check(output.update(reading, configuration: gpu) && output.details.contains("배터리 잔량 79%"),
+                  "battery level changes redraw immediately")
             reading.gpu = 39.5
-            check(output.update(reading, configuration: hidden) && output.details.contains("40°"), "no delay crossing a rounding boundary")
+            check(output.update(reading, configuration: gpu) && output.details.contains("40°"), "no delay crossing a rounding boundary")
             reading.gpu = 40.5
-            check(!output.update(reading, configuration: hidden), "half-to-even matches displayed precision")
+            check(!output.update(reading, configuration: gpu), "half-to-even matches displayed precision")
             reading.gpu = nil
-            check(output.update(reading, configuration: hidden) && output.details.contains("GPU 온도 –"), "do not substitute CPU for missing GPU")
+            check(output.update(reading, configuration: gpu) && output.details.contains("GPU 온도 –"), "do not substitute CPU for missing GPU")
             reading.gpu = .nan
-            check(!output.update(reading, configuration: hidden), "non-finite and missing both display a dash")
+            check(!output.update(reading, configuration: gpu), "non-finite and missing both display a dash")
         }
         run("battery pixels") {
             let s = sample()
@@ -159,12 +161,12 @@ import IOKit.ps
                 var fixture = s
                 fixture.battery = Battery(["CurrentCapacity":80,"ExternalConnected":plugged,"IsCharging":charging])
                 check(fixture.battery.bolt == bolt, "power state " + name)
-                let image = StatusArt.image([.cpu,.fan,.battery],fixture)
+                let image = StatusArt.image(fixture, configuration: MenuConfiguration())
                 seen.insert(try renderMenu(image,name:name))
                 for level in [0, 9, 50, 80, 100] {
                     fixture.battery.level = level
-                    let inside = StatusArt.image([.battery], fixture)
-                    check(inside.size.width == 28, "constant inside battery width")
+                    let inside = StatusArt.image(fixture, configuration: MenuConfiguration())
+                    check(inside.size.width == 51.5, "constant menu width at every battery level")
                     _ = try renderMenu(inside, name: "inside-\(name)-\(level)")
                     if level == 80 || level == 100 {
                         let data = try renderMenu(inside, name: "retina-\(name)-\(level)", scale: 2)
@@ -175,7 +177,7 @@ import IOKit.ps
                                 var rect = CGRect.null
                                 for y in ys {
                                     for x in xs {
-                                        let white = bitmap.colorAt(x: x+2, y: y+10)?.usingColorSpace(.sRGB)?.greenComponent ?? .nan
+                                        let white = bitmap.colorAt(x: x+51, y: y+10)?.usingColorSpace(.sRGB)?.greenComponent ?? .nan
                                         if ink ? white > (x >= 36 ? 0.71 : 0.45) : white < 0.7 {
                                             rect = rect.union(CGRect(x: x, y: y, width: 1, height: 1))
                                         }
@@ -196,28 +198,24 @@ import IOKit.ps
                 }
             }
             check(seen.count == 3, "distinct battery icon states")
-            check(StatusArt.sensorFont == NSFont.systemFont(ofSize: 10, weight: .light), "Stats proportional light font")
+            check(StatusArt.sensorFont == NSFont.systemFont(ofSize: 10, weight: .light), "proportional light font")
         }
-        run("about panel") {
-            let license = URL(fileURLWithPath: "/test/Mori.app/Contents/Resources/Licenses.txt")
-            let credits = AboutPanel.credits(for: license)
-            check(credits.string == "오픈소스 라이선스", "about credits only show licenses")
-            check(credits.length > 0 && credits.attribute(.link, at: 0, effectiveRange: nil) as? URL == license, "license link targets the local document")
-        }
-        run("battery placement") {
-            try withStore { displayStore in
-                let s = sample()
-                let preferences = MenuBarPreferences(store: displayStore)
-                let output = MenuBarOutput()
-                var positions = Set<Data>()
-                for side in BatteryPosition.allCases {
-                    preferences.batteryPosition = side
-                    output.update(s, configuration: preferences.configuration)
-                    check((side == .left ? preferences.configuration.orderedMetrics.first : preferences.configuration.orderedMetrics.last) == .battery, "battery edge")
-                    positions.insert(try renderMenu(output.image,name:side == .left ? "menu-left" : "menu-right"))
+        run("fixed right battery") {
+            try withStore { store in
+                let sample = sample()
+                let normal = StatusArt.image(sample, configuration: MenuConfiguration())
+                let expected = try renderMenu(normal, name: "menu-right")
+                store.set(["cpu", "fan"], forKey: "metrics")
+                for (visible, position) in [(false, "left"), (true, "왼쪽"), (true, "left")] {
+                    store.set(visible, forKey: "showBattery")
+                    store.set(position, forKey: "batteryPosition")
+                    let config = MenuBarPreferences(store: store).configuration
+                    let output = MenuBarOutput(configuration: config)
+                    output.update(sample, configuration: config)
+                    let actual = try renderMenu(output.image, name: "menu-legacy")
+                    check(actual == expected, "old display settings cannot hide or move the battery")
+                    check(output.details.hasSuffix("배터리 잔량 80% (충전 대기)"), "battery stays last in VoiceOver")
                 }
-                check(positions.count == 2, "distinct edge renderings")
-                check(StatusArt.image([.battery], s).size.width == 28, "battery only has no extra stacked column")
             }
         }
         run("sensor stack pixels") {
@@ -227,11 +225,11 @@ import IOKit.ps
                 var fixture = sample()
                 preferences.menuTemperature = .cpu
                 output.update(fixture, configuration: preferences.configuration)
-                check(preferences.configuration.orderedMetrics == [.cpu,.fan,.battery], "compact CPU top and fan bottom")
+                check(output.details.hasPrefix("CPU 온도 35°  ·  팬 속도 0%"), "compact CPU top and fan bottom")
                 let compactWidth = output.image.size.width
                 check(compactWidth == 51.5, "tight fixed stack and battery spacing")
                 let cpuArt = try renderMenu(output.image, name:"two-lines",scale:2)
-                // Stats 3.1.3 at 2×: 35° and 0% occupy 15 pixels each with three blank scanlines.
+                // At 2×: 35° and 0% occupy 15 pixels each with three blank scanlines.
                 if let bitmap = NSBitmapImageRep(data: cpuArt) {
                     func inkBounds(_ rows: Range<Int>) -> CGRect {
                         var bounds = CGRect.null
@@ -250,39 +248,22 @@ import IOKit.ps
                     }
                     print("2x visible sensor and battery edges",columns.first ?? -1,columns.last ?? -1, bitmap.pixelsWide)
                     check(bitmap.pixelsWide == 103 && columns.first == 0 && columns.last == 101, "2x menu matches the native 20 and 21 pixel side insets")
-                    check(top.height == 15 && bottom.height == 15, "Stats two-row ink heights")
-                    check(bottom.minY - top.minY == 18 && bottom.minY - top.maxY == 3, "Stats two-row pitch and clear space")
+                    check(top.height == 15 && bottom.height == 15, "two-row ink heights")
+                    check(bottom.minY - top.minY == 18 && bottom.minY - top.maxY == 3, "two-row pitch and clear space")
                     check(abs(top.midX - 16.5) <= 1 && abs(bottom.midX - 16.5) <= 1 && abs(top.midX - bottom.midX) <= 1,
                           "temperature and fan readings centered on the same column")
                 } else { check(false, "sensor rendering missing") }
                 preferences.menuTemperature = .gpu
                 output.update(fixture, configuration: preferences.configuration)
-                check(preferences.configuration.orderedMetrics == [.gpu,.fan,.battery], "compact GPU top")
+                check(output.details.hasPrefix("GPU 온도 78°  ·  팬 속도 0%"), "compact GPU top")
                 let gpuArt = try renderMenu(output.image, name:"two-lines-gpu",scale:2)
                 check(cpuArt != gpuArt, "selection changes the rendered reading")
                 preferences.menuTemperature = .cpu
                 fixture.cpu = 100
                 fixture.rpm = 6550
                 output.update(fixture, configuration: preferences.configuration)
-                check(preferences.configuration.orderedMetrics.first == .cpu && output.image.size.width == compactWidth, "CPU and steady width at 100 percent")
+                check(output.details.contains("CPU 온도 100°") && output.image.size.width == compactWidth, "CPU and steady width at 100 percent")
                 _ = try renderMenu(output.image,name:"two-lines-max",scale:2)
-                preferences.batteryPlacement = .left
-                output.update(fixture, configuration: preferences.configuration)
-                check(preferences.configuration.orderedMetrics == [.battery,.cpu,.fan], "compact left battery")
-                _ = try renderMenu(output.image, name:"two-lines-left-max",scale:2)
-                preferences.batteryPlacement = nil
-                output.update(fixture, configuration: preferences.configuration)
-                for scale in [1,2] {
-                    let png = try renderMenu(output.image,name:"max-solo-\(scale)",scale:scale)
-                    let bitmap = try require(NSBitmapImageRep(data:png), "menu PNG")
-                    let clearEdges = [0,bitmap.pixelsWide-1].allSatisfy { x in
-                        (0..<bitmap.pixelsHigh).allSatisfy { y in
-                            (bitmap.colorAt(x:x,y:y)?.usingColorSpace(.sRGB)?.greenComponent ?? .nan) > 0.98
-                        }
-                    }
-                    check(clearEdges, "100 percent leaves both image edges clear at \(scale)x")
-                }
-                check(preferences.configuration.orderedMetrics == [.cpu,.fan] && output.image.size.width == 28, "compact without battery")
             }
         }
         run("menu labels") {
@@ -297,10 +278,6 @@ import IOKit.ps
                 output.update(s, configuration: preferences.configuration)
                 _ = try renderMenu(output.image,name:"status",scale:2)
                 check(output.details.contains("CPU 온도") && output.details.contains("배터리 잔량"), "status accessibility description")
-                preferences.batteryPlacement = nil
-                output.update(s, configuration: preferences.configuration)
-                check(!output.details.contains("배터리 잔량"), "status description updates with the configured metrics")
-                preferences.batteryPlacement = .right
             }
         }
         run("status button cache") {
@@ -338,7 +315,7 @@ import IOKit.ps
                 check(!tap.isActive, "tap stays inactive in tests")
                 let menu = SettingsMenu.make(for: model)
                 check(menu.items.filter { !$0.isSeparatorItem }.map(\.title) == [
-                    "스크롤 반전", "온도 표시 기준", "배터리 표시", "갱신 주기",
+                    "스크롤 반전", "온도 표시 기준", "갱신 주기",
                     "로그인 시 시작", "팬 제어 권한", "Mori 정보", "Mori 종료"
                 ], "all settings available directly from the secondary menu")
                 let quit = try require(menu.items.last, "quit item")
@@ -376,11 +353,8 @@ import IOKit.ps
                 }
                 try choose("온도 표시 기준", "GPU")
                 check(model.scope == .menuGPU && !model.popupVisible, "no need to open the dashboard")
-                try choose("배터리 표시", "왼쪽")
-                try choose("배터리 표시", "끔")
-                let hidden = MenuBarPreferences(store: model.store)
-                check(!hidden.showBattery && hidden.batteryPosition == .left, "remember last side when hidden")
-                try choose("배터리 표시", "오른쪽")
+                check(SettingsMenu.make(for: model).item(withTitle: "배터리 표시") == nil,
+                      "no battery placement or visibility menu")
                 try choose("온도 표시 기준", "CPU")
                 check(model.scope == .menuCPU, "return to CPU")
                 for seconds in Monitor.intervals {

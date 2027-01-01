@@ -2,7 +2,7 @@ import Foundation
 import Darwin
 
 guard geteuid() == 0, Hardware.supportsFanControl(Hardware.model) else { exit(1) }
-let controller = Controller(device: SMC())
+let controller = Controller(device: SingleFan())
 controller.start()
 let delegate = Listener(controller: controller)
 let listener = NSXPCListener(machServiceName: FanContract.name)

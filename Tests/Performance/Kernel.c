@@ -17,7 +17,7 @@ void ENTRY(uint32_t conn, const BenchKey *keys, uint32_t n, BenchResult *out) {
         const BenchKey k = keys[i];
         float value = k.replay;
         if (conn) {
-            // Verified against the app's SMCKeyData_t at startup. Read data (5)
+            // Verified against the app's SMCMessage at startup. Read data (5)
             // for known keys, query metadata (9) for misses just as the app does.
             uint8_t request[80] = {0}, reply[80] = {0};
             memcpy(request, &k.key, 4);

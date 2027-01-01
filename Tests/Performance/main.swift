@@ -5,13 +5,14 @@ import ServiceManagement
 import IOKit
 import Darwin
 
-typealias Packet = SMCKeyData_t
 let fanKeys = [Hardware.Key.fanSpeed, Hardware.Key.fanMaximum]
 
 func openSMC() -> io_connect_t {
-    precondition(MemoryLayout<Packet>.stride == 80 && MemoryLayout<Packet>.offset(of: \Packet.keyInfo) == 28 &&
-                 MemoryLayout<Packet>.offset(of: \Packet.result) == 40 && MemoryLayout<Packet>.offset(of: \Packet.data8) == 42 &&
-                 MemoryLayout<Packet>.offset(of: \Packet.bytes) == 48)
+    let probe = SMCMessage(key: 123, command: 5, size: 4, payload: 27)
+    withUnsafeBytes(of: probe.words) { bytes in
+        precondition(bytes.count == 80 && bytes[0] == 123 && bytes[28] == 4 &&
+                     bytes[40] == 0 && bytes[42] == 5 && bytes[48] == 27)
+    }
     let service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("AppleSMC"))
     precondition(service != 0)
     defer { IOObjectRelease(service) }
@@ -20,20 +21,30 @@ func openSMC() -> io_connect_t {
     return conn
 }
 
-func probe(_ name: String, conn: io_connect_t, smc: SMC) -> BenchKey {
-    var input = Packet(), output = Packet(), n = MemoryLayout<Packet>.stride
-    input.key = FourCharCode(fromString: name)
-    input.data8 = SMCKeys.readKeyInfo.rawValue
-    let code = IOConnectCallStructMethod(conn, 2, &input, n, &output, &n)
-    precondition(code == KERN_SUCCESS && n == 80)
-    if output.result == 0x84 {
-        precondition(!fanKeys.contains(name))
-        return BenchKey(key: input.key, size: 0, replay: 0)
+private func request(_ message: SMCMessage, on connection: io_connect_t) -> SMCMessage? {
+    var output = SMCMessage()
+    var size = SMCMessage.byteCount
+    let result = withUnsafeBytes(of: message.words) { input in
+        withUnsafeMutableBytes(of: &output.words) { reply in
+            IOConnectCallStructMethod(connection, 2, input.baseAddress, input.count, reply.baseAddress, &size)
+        }
     }
-    precondition(output.result == 0 && output.keyInfo.dataSize == 4 && output.keyInfo.dataType.toString() == "flt ",
+    return result == KERN_SUCCESS && size == SMCMessage.byteCount ? output : nil
+}
+
+func probe(_ name: String, conn: io_connect_t, smc: SMCClient) -> BenchKey {
+    guard let key = SMCMessage.identifier(name),
+          let info = request(SMCMessage(key: key, command: 9), on: conn) else {
+        fatalError("Cannot probe \(name)")
+    }
+    if info.status == 0x84 {
+        precondition(!fanKeys.contains(name))
+        return BenchKey(key: key, size: 0, replay: 0)
+    }
+    precondition(info.status == 0 && info.size == 4 && info.format == SMCClient.Format.float.rawValue,
                  "This benchmark only handles 4-byte float sensors")
     guard let value = smc.getValue(name) else { fatalError("No value for \(name)") }
-    return BenchKey(key: input.key, size: 4, replay: Float(value))
+    return BenchKey(key: key, size: 4, replay: Float(value))
 }
 
 // Numeric Swift control for separating precomputed keys from a language change.
@@ -43,16 +54,12 @@ func packedSwift(_ conn: io_connect_t, _ keys: UnsafeBufferPointer<BenchKey>) ->
     for (i, key) in keys.enumerated() {
         var v = key.replay
         if conn != 0 {
-            var input = Packet(), output = Packet(), n = MemoryLayout<Packet>.stride
-            input.key = key.key
-            input.keyInfo.dataSize = key.size
-            input.data8 = key.size > 0 ? SMCKeys.readBytes.rawValue : SMCKeys.readKeyInfo.rawValue
-            let rc = IOConnectCallStructMethod(conn, 2, &input, n, &output, &n)
-            guard rc == KERN_SUCCESS, n == 80, output.result == (key.size == 0 ? 0x84 : 0) else {
+            let packet = SMCMessage(key: key.key, command: key.size > 0 ? 5 : 9, size: key.size)
+            guard let output = request(packet, on: conn), output.status == (key.size == 0 ? 0x84 : 0) else {
                 result.errors += 1
                 continue
             }
-            v = withUnsafeBytes(of: output.bytes) { $0.loadUnaligned(as: Float.self) }
+            v = Float(bitPattern: output.payload)
         }
         if key.size == 0 { continue }
         if i == keys.count-2 { result.rpm = Double(v) }
@@ -110,7 +117,7 @@ final class Workload {
 
     init() {
         let connection = conn
-        let smc = SMC()
+        let smc = SMCClient()
         let keys = (Hardware.cpuKeys + fanKeys).map { probe($0, conn: connection, smc: smc) }
         all = keys
         known = keys.filter { $0.size != 0 }
@@ -168,7 +175,8 @@ final class Workload {
             let s = read(v)
             precondition(s.cpu != nil && s.rpm != nil && (s.high ?? 0) > 0)
         }
-        fputs("Verified \(frames.count) frames. \(all.count) keys, \(known.count) present. Missing: \(all.filter{$0.size == 0}.map{$0.key.toString()})\n", stderr)
+        let missing = zip(Hardware.cpuKeys, all).compactMap { $1.size == 0 ? $0 : nil }
+        fputs("Verified \(frames.count) frames. \(all.count) keys, \(known.count) present. Missing: \(missing)\n", stderr)
     }
 }
 

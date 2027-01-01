@@ -220,7 +220,7 @@ struct DisplaySensors {
 }
 
 final class Reader {
-    private let smc = SMC()
+    private let smc = SMCClient()
     private let pageSize = Double(getpagesize())
     private var display = DisplaySensors()
     private var previous: [CPUTicks] = []
