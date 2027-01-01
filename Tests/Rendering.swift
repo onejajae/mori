@@ -4,6 +4,7 @@ import IOKit.ps
 
 @MainActor extension Checks {
     func render() {
+        mouseMonitoring()
         run("fan rotor animation") {
             let view = FanRotor.RotorView(frame: CGRect(x: 0, y: 0, width: 21, height: 21))
             let window = NSWindow(contentRect: view.frame, styleMask: .borderless, backing: .buffered, defer: false)
@@ -359,8 +360,10 @@ import IOKit.ps
                 check(model.store.bool(forKey: "reverseEnabled"), "context setting persists")
                 let reopened = SettingsMenu.make(for: model)
                 check(reopened.items.first?.state == .on, "checkmark survives reopening")
-                check((reopened.item(withTitle: "손쉬운 사용 허용…") != nil) == !model.scroll.trusted,
-                      "offer access only when missing")
+                check((reopened.item(withTitle: "마우스 연결 대기 중") != nil) == !model.scroll.mouseConnected,
+                      "show waiting status without a mouse")
+                check((reopened.item(withTitle: "손쉬운 사용 허용…") != nil) == (model.scroll.mouseConnected && !model.scroll.trusted),
+                      "offer access only when a mouse needs it")
                 let steps = try require(reopened.item(withTitle: "휠 한 칸 이동량")?.submenu, "wheel steps")
                 check(steps.items.count == 31 && steps.item(withTitle: "3줄")?.state == .on, "all wheel options")
                 steps.performActionForItem(at: 30)
