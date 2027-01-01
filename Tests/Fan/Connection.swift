@@ -16,8 +16,11 @@ import Foundation
                 let client = FanClient(service: registration, makeConnection: {
                     NSXPCConnection(listenerEndpoint: listener.endpoint)
                 })
+                // No sampling timer: exercise the UI state before the next sensor read.
+                let model = Monitor(store: store, tap: FakeTap(), fan: client,
+                                    loginItem: LoginItem(service: FakeRegistration()))
                 defer {
-                    client.stop()
+                    model.finish()
                     listener.invalidate()
                     controller.restore()
                     withExtendedLifetime(delegate) {}
@@ -47,11 +50,17 @@ import Foundation
                 waitUntil { !client.busy }
                 check(client.active == 3600 && client.sliderTarget == 3600 && device.readings["F0Tg"] == 3600,
                       "adjust on the current lease")
+                model.sample.mode = device.readings["F0md"]
+                model.sample.target = device.readings["F0Tg"]
                 client.apply(0)
                 check(client.busy && client.sliderTarget == 3600, "keep the slider steady until automatic mode is confirmed")
+                check(FanMode(model.sample.mode) == .forced, "pending release keeps the manual reading")
                 waitUntil { !client.busy }
                 check(client.active == 0 && client.sliderTarget == 0 && device.readings["F0md"] == 0, "release through XPC")
+                check(FanControlMode.selected(for: model.sample, active: client.active) == .automatic &&
+                      model.sample.target == nil, "no transient external-control warning while the popup shrinks")
                 apply(3100)
+                model.sample.mode = device.readings["F0md"]
                 device.time += FanContract.leaseDuration
                 client.renewLease()
                 let deadline = ProcessInfo.processInfo.systemUptime + 2
@@ -60,6 +69,7 @@ import Foundation
                 }
                 check(client.active == 0 && !client.message.isEmpty && device.readings["F0md"] == 0,
                       "reject an expired heartbeat through XPC")
+                check(FanMode(model.sample.mode) == .forced, "an error must not fabricate an automatic confirmation")
 
                 apply(3200)
                 device.time += FanContract.leaseDuration

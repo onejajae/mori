@@ -17,6 +17,7 @@ import Observation
     private let service: FanRegistration
     private let makeConnection: () -> NSXPCConnection
     private let requestApproval: () -> Void
+    @ObservationIgnored var onAutomaticConfirmed: (() -> Void)?
     @ObservationIgnored private var awaitingApproval = false
     @ObservationIgnored private var connection: NSXPCConnection?
     @ObservationIgnored private var timer: Timer?
@@ -152,7 +153,11 @@ import Observation
                 let response = FanReply(rawCode: code, detail: detail)
                 if let error = response.errorMessage { self.fail(error, id); return }
                 guard let value else { self.heartbeatPending = false; return }
-                if value == 0 { self.stop(); return }
+                if value == 0 {
+                    if self.active > 0 { self.onAutomaticConfirmed?() }
+                    self.stop()
+                    return
+                }
                 self.active = value
                 self.pendingTarget = nil
                 self.timer?.invalidate()

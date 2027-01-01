@@ -51,6 +51,12 @@ import IOKit.ps
         self.loginItem = loginItem
         let saved = store.integer(forKey: "interval")
         self.interval = Self.intervals.contains(saved) ? saved : 3
+        fan.onAutomaticConfirmed = { [weak self] in
+            // The helper verified automatic mode. Retire the last manual reading
+            // before the popup shrinks, so it cannot look like another app's lease.
+            self?.sample.mode = Double(FanMode.automatic.rawValue)
+            self?.sample.target = nil
+        }
     }
 
     static let intervals = [1, 2, 3, 5, 10]
@@ -186,6 +192,7 @@ import IOKit.ps
         scroll.checkAccessIfNeeded()
         let status = batteryStatus
         let request = scope
+        let manual = fan.active > 0
         let reset = pendingReset
         pendingReset = .none
         readTask = Task(priority: .utility) { [weak self, sampler] in
@@ -195,6 +202,8 @@ import IOKit.ps
             guard canSample else { return }
             // A wake, power event or source change can supersede a read in flight.
             guard pendingReset == .none, batteryStatus == status, request == scope else { tick(); return }
+            // A sample started before the mode switch can still report forced mode.
+            if request == .overview, manual != (fan.active > 0) { tick(); return }
             menu.update(result, configuration: configuration)
             guard request == .overview else { return }
             sample = result
